@@ -64,7 +64,7 @@ export const AIRLINE_CODES = new Set([
 /** Known Vietnam + common international 3-letter airport IATA codes. */
 export const AIRPORT_CODES = new Set([
   'han', 'sgn', 'dad', 'cxr', 'pqc', 'hph', 'vdo', 'vii', 'thd', 'hui', 'pxu',
-  'bmt', 'uih', 'tbb', 'dli', 'vca', 'vcs', 'vkg', 'cah', 'din', 'vdh', 'vcl',
+  'bmv', 'uih', 'tbb', 'dli', 'vca', 'vcs', 'vkg', 'cah', 'din', 'vdh', 'vcl',
   'sin', 'bkk', 'dmk', 'kul', 'icn', 'gmp', 'pus', 'cju', 'nrt', 'hnd', 'kix',
   'ngo', 'fuk', 'tpe', 'khh', 'hkg', 'mfm', 'pek', 'pkx', 'pvg', 'sha', 'can',
   'szx', 'cdg', 'lhr', 'fra', 'ams', 'syd', 'mel', 'bne', 'lax', 'sfo', 'jfk',

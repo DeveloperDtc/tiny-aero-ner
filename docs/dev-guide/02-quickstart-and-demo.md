@@ -60,10 +60,8 @@ npm run bench
 npm run check:hermes
 ```
 
-> **Mẹo kiểm tra độ trễ gần sát Hermes (tắt JIT):**
-> ```bash
-> node --jitless scripts/bench.ts
-> ```
+> **Lưu ý khi đo độ trễ tắt JIT (proxy gần sát Hermes):**
+> Không chạy trực tiếp `node --jitless scripts/bench.ts` trên Node 24 vì trình strip TypeScript (`amaro`) cần WebAssembly. Để đo không-JIT, chạy trên bản JS CommonJS đã biên dịch trong `artifacts/hermes-check/` (sau `npm run check:hermes`).
 
 ---
 

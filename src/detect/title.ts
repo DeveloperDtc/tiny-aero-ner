@@ -65,6 +65,7 @@ function isPrecededByGenderLabel(tokens: readonly Token[], idx: number): boolean
 function isLikelyPartOfName(tokens: readonly Token[], idx: number): boolean {
   const prev = idx > 0 ? tokens[idx - 1] : undefined;
   const prev2 = idx > 1 ? tokens[idx - 2] : undefined;
+  const prev3 = idx > 2 ? tokens[idx - 3] : undefined;
   const next = idx + 1 < tokens.length ? tokens[idx + 1] : undefined;
   const curFold = tokens[idx].fold;
 
@@ -75,6 +76,21 @@ function isLikelyPartOfName(tokens: readonly Token[], idx: number): boolean {
     prev2.kind === 'word' &&
     prev2.fold === 'a'
   ) {
+    return false;
+  }
+
+  // Complete 3-word Vietnamese name "<Surname> <Middle> <Given> Nam/Nu" (fixes Opus P0-4 regression: "Nguyễn Thị Lan nữ")!
+  // Note: 3-word names ending in Nam/Nu ("Trần Phương Nam", "Lê Bảo Nam", "Nguyễn Nhật Nam") have prev2 in VN_SURNAMES, NOT prev3!
+  const precededByComplete3WordVnName =
+    (curFold === 'nam' || curFold === 'nu') &&
+    !!prev3 &&
+    prev3.kind === 'word' &&
+    VN_SURNAMES.has(prev3.fold) &&
+    !!prev2 &&
+    prev2.kind === 'word' &&
+    !!prev &&
+    prev.kind === 'word';
+  if (precededByComplete3WordVnName) {
     return false;
   }
 
@@ -95,16 +111,12 @@ function isLikelyPartOfName(tokens: readonly Token[], idx: number): boolean {
       if (prev.fold === 'a') {
         return false;
       }
-      // If `prev` is a Vietnamese middle name (expanded from 11 to full set — fixes Trần Phương Nam, Lê Bảo Nam, Nguyễn Nhật Nam!),
+      // If `prev` is a Vietnamese middle name AND no surname sits at prev3 (3-word name like Trần Phương Nam, Lê Bảo Nam, Nguyễn Nhật Nam),
       // then `curFold` ("Nam"/"Nữ") IS part of the passenger's given name!
-      if (VN_MIDDLE_WORDS.has(prev.fold)) {
+      if (VN_MIDDLE_WORDS.has(prev.fold) && !(prev3 && prev3.kind === 'word' && VN_SURNAMES.has(prev3.fold))) {
         return true;
       }
-      // Otherwise e.g. "Nguyễn Văn An nam" or "Sùng A Phủ Nam 10/10/1990" -> gender cue!
-      return false;
-    }
-    // Also handle "Sùng A Phủ Nam 10/10/1990" where `prev2` is ethnic infix `a` (even though `phu` is in VN_MIDDLE_WORDS)
-    if (prev2 && prev2.kind === 'word' && prev2.fold === 'a' && (curFold === 'nam' || curFold === 'nu')) {
+      // Otherwise e.g. "Nguyễn Văn An nam" or "Nguyễn Thị Lan nữ" -> gender cue!
       return false;
     }
     // Check if followed by surname (e.g. "Anh Nguyễn Văn An") -> title!

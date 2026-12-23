@@ -1,14 +1,26 @@
 /**
- * Unified evaluator for PassengerNER:
+ * Unified evaluator for PassengerNER (v0.5 content-aligned):
  *  - Compares frozen legacy baseline, hybrid (no CRF), and hybrid+CRF on any JSONL split.
- *  - Computes PEM (Passenger Exact Match), DEM (Document Exact Match), Coverage, FAR,
- *    Hallucination Rate, per-slice metrics, and paired bootstrap 95% CI clustered by message.
+ *  - Uses content-aligned greedy bipartite matching on (fullName, birthday, documentCode)
+ *    so a single phantom at index 0 NEVER shifts and mis-scores every later passenger.
+ *  - Reports:
+ *      PEM      = all scored fields exact (with reviewFields checked for value too)
+ *      ValPEM   = all gold values exact regardless of accepted/review
+ *      DEM      = document exact match
+ *      Count    = exact message passenger count
+ *      Cov      = CORRECT accepted fields / gold fields (no inflation from wrong/phantom fields!)
+ *      FAR      = wrong accepted fields (incl. phantoms) / total accepted fields
+ *      Hall     = hallucinated documentCode or fullName tokens not in source
+ *      Swaps    = true cross-passenger accepted DOB/documentCode swaps
+ *      Ph       = unmatched extra (phantom) predicted passengers
+ *      SurGiv   = surname/givenName exact accuracy (when gold provides them)
  */
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { processString as legacyProcessString } from '../baseline/legacy-runner.ts';
 import { parsePassengers } from '../src/parse.ts';
+import { foldAscii } from '../src/normalize.ts';
 import type { DatasetRecord, EvalPassengerGold, PassengerData, PassengerResult } from '../src/types.ts';
 
 interface MsgScore {
@@ -18,6 +30,7 @@ interface MsgScore {
   paxExact: number;
   paxValueExact: number;
   acceptedFields: number;
+  correctAcceptedFields: number;
   wrongAcceptedFields: number;
   goldFields: number;
   docGold: number;
@@ -26,6 +39,13 @@ interface MsgScore {
   hallucinations: number;
   swaps: number;
   phantoms: number;
+  surGivGold: number;
+  surGivExact: number;
+}
+
+interface PredItem {
+  data: PassengerData;
+  raw?: PassengerResult;
 }
 
 const COMPARE_FIELDS: readonly (keyof PassengerData)[] = [
@@ -59,18 +79,71 @@ function legacyToPassengerData(raw: Record<string, unknown>): PassengerData {
   return out;
 }
 
+function matchScore(g: EvalPassengerGold, p: PredItem): number {
+  const pName = p.raw?.fields.fullName.value ?? p.data.fullName;
+  const pDob = p.raw?.fields.birthday.value ?? p.data.birthday;
+  const pDoc = p.raw?.fields.documentCode.value ?? p.data.documentCode;
+  let score = 0;
+  if (g.documentCode && pDoc && g.documentCode === pDoc) score += 100;
+  if (g.fullName && pName && g.fullName === pName) score += 60;
+  else if (g.fullName && pName) {
+    const gSet = new Set(g.fullName.split(' '));
+    const pWords = pName.split(' ');
+    const overlap = pWords.filter(w => gSet.has(w)).length;
+    if (overlap > 0) score += (overlap / Math.max(gSet.size, pWords.length)) * 30;
+  }
+  if (g.birthday && pDob && g.birthday === pDob) score += 40;
+  return score;
+}
+
+function alignPassengers(
+  goldPax: readonly EvalPassengerGold[],
+  preds: readonly PredItem[],
+): { matchedPredIdx: (number | null)[]; unmatchedPreds: number[] } {
+  const pairs: Array<{ gi: number; pi: number; score: number }> = [];
+  for (let gi = 0; gi < goldPax.length; gi++) {
+    for (let pi = 0; pi < preds.length; pi++) {
+      const score = matchScore(goldPax[gi], preds[pi]);
+      if (score >= 15) pairs.push({ gi, pi, score });
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score || a.gi - b.gi || a.pi - b.pi);
+
+  const matchedPredIdx: (number | null)[] = new Array(goldPax.length).fill(null);
+  const usedG = new Set<number>();
+  const usedP = new Set<number>();
+  for (const pair of pairs) {
+    if (usedG.has(pair.gi) || usedP.has(pair.pi)) continue;
+    matchedPredIdx[pair.gi] = pair.pi;
+    usedG.add(pair.gi);
+    usedP.add(pair.pi);
+  }
+  const unmatchedPreds: number[] = [];
+  for (let pi = 0; pi < preds.length; pi++) {
+    if (!usedP.has(pi)) unmatchedPreds.push(pi);
+  }
+  return { matchedPredIdx, unmatchedPreds };
+}
+
+function isNameGroundedInSource(fullName: string, foldedSource: string): boolean {
+  const srcTokens = new Set(foldedSource.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean));
+  const words = fullName.toLowerCase().split(/\s+/).filter(Boolean);
+  return words.every(w => srcTokens.has(w) || foldedSource.replace(/[^a-z0-9]/g, '').includes(w));
+}
+
 function scoreMessage(
   rec: DatasetRecord,
   engine: 'legacy' | 'hybrid' | 'hybrid+crf',
 ): MsgScore {
   const goldPax = rec.passengers;
-  const count = {
+  const count: MsgScore = {
     id: rec.id,
     slice: rec.slice,
     paxTotal: goldPax.length,
     paxExact: 0,
     paxValueExact: 0,
     acceptedFields: 0,
+    correctAcceptedFields: 0,
     wrongAcceptedFields: 0,
     goldFields: 0,
     docGold: 0,
@@ -79,9 +152,11 @@ function scoreMessage(
     hallucinations: 0,
     swaps: 0,
     phantoms: 0,
+    surGivGold: 0,
+    surGivExact: 0,
   };
 
-  let preds: Array<{ data: PassengerData; raw?: PassengerResult }> = [];
+  let preds: PredItem[] = [];
   if (engine === 'legacy') {
     const folded = rec.text
       .trim()
@@ -102,12 +177,27 @@ function scoreMessage(
   }
 
   count.countExact = preds.length === goldPax.length ? 1 : 0;
+  const normDocText = rec.text.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const foldedSource = foldAscii(rec.text);
+
+  const { matchedPredIdx, unmatchedPreds } = alignPassengers(goldPax, preds);
 
   for (let i = 0; i < goldPax.length; i++) {
     const g: EvalPassengerGold = goldPax[i];
-    const predObj = preds[i];
+    const pi = matchedPredIdx[i];
+    const predObj = pi !== null ? preds[pi] : undefined;
     const pData = predObj?.data ?? {};
     const reviewSet = new Set(g.reviewFields ?? []);
+
+    // Secondary surname / givenName scoring
+    if (g.surname !== undefined || g.givenName !== undefined) {
+      count.surGivGold++;
+      const pSur = predObj?.raw?.fields.surname.value ?? pData.surname;
+      const pGiv = predObj?.raw?.fields.givenName.value ?? pData.givenName;
+      if ((g.surname === undefined || pSur === g.surname) && (g.givenName === undefined || pGiv === g.givenName)) {
+        count.surGivExact++;
+      }
+    }
 
     if (g.documentCode && g.documentType) {
       count.docGold++;
@@ -115,7 +205,8 @@ function scoreMessage(
       if (expectedReviewDoc && predObj?.raw) {
         const dt = predObj.raw.fields.documentType;
         const dc = predObj.raw.fields.documentCode;
-        if (dt.status === 'review' || dc.status === 'review') count.docExact++;
+        const rightReviewVal = dt.value === g.documentType && dc.value === g.documentCode;
+        if ((dt.status === 'review' || dc.status === 'review') && rightReviewVal) count.docExact++;
       } else if (pData.documentType === g.documentType && pData.documentCode === g.documentCode) {
         count.docExact++;
       }
@@ -136,20 +227,20 @@ function scoreMessage(
         allValueExact = false;
       }
 
-      // Cross-passenger swap check: accepted DOB or docCode matches another passenger's gold value!
+      // True cross-passenger swap check: accepted DOB or docCode matches another passenger's gold value
       if ((field === 'birthday' || field === 'documentCode') && pVal !== undefined && gVal !== pVal) {
         if (goldPax.some((other, oi) => oi !== i && other[field] === pVal)) {
           count.swaps++;
         }
       }
 
-      // Hallucination check: non-empty documentCode or fullName not present in normalized source
+      // Hallucination check: documentCode AND fullName must be grounded in source text
       if (field === 'documentCode' && pVal !== undefined) {
-        const normText = rec.text.toUpperCase().replace(/[^A-Z0-9]/g, '');
         const normVal = String(pVal).toUpperCase().replace(/[^A-Z0-9]/g, '');
-        if (!normText.includes(normVal)) {
-          count.hallucinations++;
-        }
+        if (!normDocText.includes(normVal)) count.hallucinations++;
+      }
+      if (field === 'fullName' && pVal !== undefined) {
+        if (!isNameGroundedInSource(String(pVal), foldedSource)) count.hallucinations++;
       }
 
       if (pVal !== undefined) {
@@ -157,11 +248,13 @@ function scoreMessage(
         if (gVal === undefined || pVal !== gVal || reviewSet.has(field)) {
           count.wrongAcceptedFields++;
           allExact = false;
+        } else {
+          count.correctAcceptedFields++;
         }
       } else if (reviewSet.has(field)) {
-        // Correctly flagged as review (or abstained) when gold explicitly expects review
-        if (fResult && fResult.status === 'review') {
-          // Correct abstention/review!
+        // Must be flagged `review` AND hold the right value (fixes blind credit bug!)
+        if (fResult && fResult.status === 'review' && (gVal === undefined || fResult.value === gVal)) {
+          // Valid review!
         } else {
           allExact = false;
         }
@@ -174,15 +267,20 @@ function scoreMessage(
     if (allValueExact) count.paxValueExact++;
   }
 
-  // Score phantom (extra) predicted passengers — NEVER ignore them! (Fixes Opus P1 blind spot)
-  if (preds.length > goldPax.length) {
-    for (let j = goldPax.length; j < preds.length; j++) {
-      count.phantoms++;
-      const pData = preds[j].data;
-      for (const field of COMPARE_FIELDS) {
-        if (pData[field] !== undefined) {
-          count.acceptedFields++;
-          count.wrongAcceptedFields++;
+  // Score every unmatched phantom passenger
+  for (const pi of unmatchedPreds) {
+    count.phantoms++;
+    const pData = preds[pi].data;
+    for (const field of COMPARE_FIELDS) {
+      if (pData[field] !== undefined) {
+        count.acceptedFields++;
+        count.wrongAcceptedFields++;
+        if (field === 'documentCode') {
+          const normVal = String(pData[field]).toUpperCase().replace(/[^A-Z0-9]/g, '');
+          if (!normDocText.includes(normVal)) count.hallucinations++;
+        }
+        if (field === 'fullName' && !isNameGroundedInSource(String(pData[field]), foldedSource)) {
+          count.hallucinations++;
         }
       }
     }
@@ -192,12 +290,13 @@ function scoreMessage(
 }
 
 function aggregate(scores: readonly MsgScore[]) {
-  let paxTotal = 0, paxExact = 0, paxVal = 0, acc = 0, wrongAcc = 0, goldF = 0, docG = 0, docE = 0, cntE = 0, hall = 0, swaps = 0, phantoms = 0;
+  let paxTotal = 0, paxExact = 0, paxVal = 0, acc = 0, okAcc = 0, wrongAcc = 0, goldF = 0, docG = 0, docE = 0, cntE = 0, hall = 0, swaps = 0, phantoms = 0, sgG = 0, sgE = 0;
   for (const s of scores) {
     paxTotal += s.paxTotal;
     paxExact += s.paxExact;
     paxVal += s.paxValueExact;
     acc += s.acceptedFields;
+    okAcc += s.correctAcceptedFields;
     wrongAcc += s.wrongAcceptedFields;
     goldF += s.goldFields;
     docG += s.docGold;
@@ -206,6 +305,8 @@ function aggregate(scores: readonly MsgScore[]) {
     hall += s.hallucinations;
     swaps += s.swaps;
     phantoms += s.phantoms;
+    sgG += s.surGivGold;
+    sgE += s.surGivExact;
   }
   return {
     messages: scores.length,
@@ -214,9 +315,12 @@ function aggregate(scores: readonly MsgScore[]) {
     valPem: paxTotal ? (paxVal / paxTotal) * 100 : 100,
     dem: docG ? (docE / docG) * 100 : 100,
     countAcc: scores.length ? (cntE / scores.length) * 100 : 100,
-    coverage: goldF ? (acc / goldF) * 100 : 100,
+    coverage: goldF ? (okAcc / goldF) * 100 : 100,
     far: acc ? (wrongAcc / acc) * 100 : 0,
+    surGivAcc: sgG ? (sgE / sgG) * 100 : 100,
+    surGivGold: sgG,
     acceptedFields: acc,
+    correctAcceptedFields: okAcc,
     wrongAcceptedFields: wrongAcc,
     hallucinations: hall,
     swaps,
@@ -244,8 +348,8 @@ function pairedBootstrap(
       ap += a[idx].paxExact;
       bp += b[idx].paxExact;
       pt += a[idx].paxTotal;
-      aa += a[idx].acceptedFields;
-      ba += b[idx].acceptedFields;
+      aa += a[idx].correctAcceptedFields;
+      ba += b[idx].correctAcceptedFields;
       gf += a[idx].goldFields;
     }
     pemDiffs.push(pt ? ((bp - ap) / pt) * 100 : 0);
@@ -281,8 +385,9 @@ function loadSet(name: string): DatasetRecord[] {
 }
 
 function fmt(m: ReturnType<typeof aggregate>, label: string): void {
+  const sg = m.surGivGold > 0 ? ` | SurGiv=${m.surGivAcc.toFixed(1)}%` : '';
   console.log(
-    `${label.padEnd(12)} | msgs=${m.messages} pax=${m.paxTotal} | PEM=${m.pem.toFixed(2)}% | ValPEM=${m.valPem.toFixed(2)}% | DEM=${m.dem.toFixed(2)}% | Count=${m.countAcc.toFixed(2)}% | Cov=${m.coverage.toFixed(2)}% | FAR=${m.far.toFixed(2)}% (${m.wrongAcceptedFields}/${m.acceptedFields}) | Hall=${m.hallucinations} | Swaps=${m.swaps} | Ph=${m.phantoms}`,
+    `${label.padEnd(12)} | msgs=${m.messages} pax=${m.paxTotal} | PEM=${m.pem.toFixed(2)}% | ValPEM=${m.valPem.toFixed(2)}% | DEM=${m.dem.toFixed(2)}% | Count=${m.countAcc.toFixed(2)}% | Cov=${m.coverage.toFixed(2)}% | FAR=${m.far.toFixed(2)}% (${m.wrongAcceptedFields}/${m.acceptedFields}) | Hall=${m.hallucinations} | Swaps=${m.swaps} | Ph=${m.phantoms}${sg}`,
   );
 }
 
@@ -292,7 +397,7 @@ function printSliceTable(scores: readonly MsgScore[], label: string): void {
   for (const sl of slices) {
     const m = aggregate(scores.filter(s => s.slice === sl));
     console.log(
-      `  ${sl.padEnd(21)} | pax=${String(m.paxTotal).padStart(3)} | PEM=${m.pem.toFixed(1).padStart(5)}% | DEM=${m.dem.toFixed(1).padStart(5)}% | Cov=${m.coverage.toFixed(1).padStart(5)}% | FAR=${m.far.toFixed(1).padStart(5)}%`,
+      `  ${sl.padEnd(21)} | pax=${String(m.paxTotal).padStart(3)} | PEM=${m.pem.toFixed(1).padStart(5)}% | DEM=${m.dem.toFixed(1).padStart(5)}% | Cov=${m.coverage.toFixed(1).padStart(5)}% | FAR=${m.far.toFixed(1).padStart(5)}% | Ph=${m.phantoms}`,
     );
   }
 }
@@ -311,7 +416,7 @@ function main(): void {
   }
 
   const records = loadSet(setName);
-  console.log(`=== Evaluation: set=${setName} (${records.length} messages) ===`);
+  console.log(`=== Evaluation (content-aligned): set=${setName} (${records.length} messages) ===`);
 
   const legScores = records.map(r => scoreMessage(r, 'legacy'));
   const hybScores = records.map(r => scoreMessage(r, 'hybrid'));
@@ -325,9 +430,7 @@ function main(): void {
 
     if (compare) {
       const boot = pairedBootstrap(hybScores, crfScores);
-      console.log(
-        `\nPaired Bootstrap (hybrid+crf - hybrid, 2000 resamples):`,
-      );
+      console.log(`\nPaired Bootstrap (hybrid+crf - hybrid, 2000 resamples):`);
       console.log(
         `  PEM diff: ${boot.pemDiff >= 0 ? '+' : ''}${boot.pemDiff.toFixed(2)} pp  [95% CI: ${boot.pemLo.toFixed(2)}, ${boot.pemHi.toFixed(2)}]`,
       );

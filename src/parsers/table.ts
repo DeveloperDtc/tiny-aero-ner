@@ -65,7 +65,8 @@ function classifyHeaderCell(cell: string): ColRole | null {
   if (['cccd', 'cmnd', 'cmt', 'so cccd', 'so cmnd', 'ho chieu', 'so ho chieu', 'passport', 'giay to', 'so giay to', 'doc', 'hc', 'pp', 'id', 'id number', 'document'].includes(f)) return 'doc';
   if (['sdt', 'so dien thoai', 'dien thoai', 'phone', 'tel', 'mobile', 'lien he', 'email', 'ghi chu', 'note'].includes(f)) return 'phone';
   if (
-    f.includes('ngay cap') || f.includes('noi cap') || f.includes('het han') || f.includes('expiry') ||
+    f.includes('ngay cap') || f.includes('cap ngay') || f.includes('noi cap') || f.includes('het han') ||
+    f.includes('han dung') || f.includes('ngay hh') || f.includes('expiry') ||
     f.includes('issue') || f.includes('hieu luc') || f.includes('que quan') || f.includes('dia chi') ||
     f.includes('tinh') || f.includes('thanh pho') || f.includes('noi di') || f.includes('noi den') ||
     f.includes('chang') || f.includes('tuyen') || f.includes('chuyen bay') || f.includes('gia') ||
@@ -158,6 +159,9 @@ function parseTableDoc(cell: string, hasPassportHeader: boolean): {
   if (/^0[35789]\d{8}$/.test(cleaned) && !hadPpCue) {
     return { reasons: ['PHONE_REJECTED_AS_DOC'] };
   }
+  if (/^02\d{9}$/.test(cleaned) && !hadPpCue) {
+    return { reasons: ['PHONE_REJECTED_AS_DOC'] };
+  }
   if (/^\d{12}$/.test(cleaned)) {
     if (hadPpCue) return { docType: 'PASSPORT', docCode: cleaned, reasons: [] };
     const provOk = isValidVnProvinceCode(cleaned.slice(0, 3));
@@ -187,7 +191,7 @@ function parseTableDoc(cell: string, hasPassportHeader: boolean): {
       reasons: ['CCCD_LEADING_ZERO_LOST'],
     };
   }
-  if (/^P\d{7,8}$/.test(cleaned) || /^P[A-Z]\d{7}$/.test(cleaned)) {
+  if (/^P\d{7,9}$/.test(cleaned) || /^P[A-Z]\d{7}$/.test(cleaned)) {
     if (hadPpCue) return { docType: 'PASSPORT', docCode: cleaned, reasons: [] };
     return {
       docType: 'PASSPORT',
@@ -232,9 +236,12 @@ function missingField<T>(): FieldResult<T> {
   return { status: 'missing', reasons: [] };
 }
 
+import { VN_SURNAMES } from '../lexicon.ts';
+import type { LeftoverLine } from './gds.ts';
+
 export interface TableParseOutput {
   passengers: PassengerResult[];
-  leftoverLines: string[];
+  leftoverLines: LeftoverLine[];
 }
 
 export function tryParseTable(
@@ -248,29 +255,51 @@ export function tryParseTable(
   const delim = detectDelimiter(lines);
   if (!delim) return null;
 
-  // Keep only rows that contain >= 3 delimited cells; collect short lines to send to main parser!
-  const dataLines: Array<{ text: string; cells: string[]; start: number; end: number }> = [];
-  const leftoverLines: string[] = [];
+  // Keep only rows that contain >= 3 delimited cells; collect short lines with EXACT raw offsets!
+  const candidateRows: Array<{ text: string; cells: string[]; start: number; end: number }> = [];
+  const leftoverLines: LeftoverLine[] = [];
   let cursor = 0;
   for (const line of raw.split(/\r?\n/)) {
-    const start = cursor;
+    const start = raw.indexOf(line, cursor);
     const end = start + line.length;
-    cursor = end + 1;
+    cursor = end;
     if (!line.trim()) continue;
     const cells = line.split(delim).map(c => c.trim());
     if (cells.length >= 3) {
-      dataLines.push({ text: line, cells, start, end });
+      candidateRows.push({ text: line, cells, start, end });
     } else {
-      leftoverLines.push(line);
+      leftoverLines.push({ text: line, startOffset: start });
+    }
+  }
+  if (candidateRows.length < 2) return null;
+
+  // Determine modal column count so ragged rows (e.g. missing gender column in comma lists!)
+  // are forwarded to `leftoverLines` instead of silently dropping DOB/CCCD!
+  const colFreq = new Map<number, number>();
+  for (const r of candidateRows) colFreq.set(r.cells.length, (colFreq.get(r.cells.length) ?? 0) + 1);
+  let modeCols = candidateRows[0].cells.length;
+  let bestCount = 0;
+  for (const [len, cnt] of colFreq.entries()) {
+    if (cnt > bestCount || (cnt === bestCount && len > modeCols)) {
+      modeCols = len;
+      bestCount = cnt;
+    }
+  }
+  const firstRolesRaw = candidateRows[0].cells.map(classifyHeaderCell);
+  const hasHeader = firstRolesRaw.filter(Boolean).length >= 2;
+  const expectedCols = hasHeader ? candidateRows[0].cells.length : modeCols;
+
+  const dataLines: typeof candidateRows = [];
+  for (const r of candidateRows) {
+    if (!hasHeader && r.cells.length !== expectedCols) {
+      leftoverLines.push({ text: r.text, startOffset: r.start });
+    } else {
+      dataLines.push(r);
     }
   }
   if (dataLines.length < 2) return null;
 
-  // Check if first row is a header
   const firstRoles = dataLines[0].cells.map(classifyHeaderCell);
-  const headerHits = firstRoles.filter(Boolean).length;
-  const hasHeader = headerHits >= 2;
-
   const numCols = Math.max(...dataLines.map(r => r.cells.length));
   const bodyRows = hasHeader ? dataLines.slice(1) : dataLines;
   if (bodyRows.length === 0) return null;
@@ -288,6 +317,7 @@ export function tryParseTable(
       roles[c] = inferColumnRole(colCells);
     }
   }
+  const hasExplicitGenderCol = roles.includes('gender');
 
   // Must identify at least a name (or surname+given) column
   if (!roles.includes('fullName') && !(roles.includes('surname') && roles.includes('givenName'))) {
@@ -324,17 +354,45 @@ export function tryParseTable(
       if (!cell) continue;
       const role = roles[c];
       if (role === 'fullName') {
-        // Strip leading title prefix if embedded inside name cell (`Mr Nguyễn Văn An`)
+        // Strip leading title prefix carefully:
+        //  - Always strip unambiguous English titles (`Mr`, `Mrs`, `Ms`, `Mstr`, `Miss`).
+        //  - Strip Vietnamese `Anh`/`Chị`/`Ông`/`Bà` ONLY when there is NO explicit gender column
+        //    AND the following word is a Vietnamese surname (fixes `Anh Thư | Nữ` -> M and `Ông Văn Minh` -> `VAN MINH`!).
         let cleanCell = cell.trim();
-        const leadTitle = cleanCell.match(/^(mr|mrs|ms|mstr|miss|anh|chi|chị|ông|ong|bà|ba)\.?\s+(.+)$/i);
-        if (leadTitle) {
-          const gt = parseTableGenderAndType(leadTitle[1]);
+        const engLead = cleanCell.match(/^(mr|mrs|ms|mstr|miss)\.?\s+(.+)$/i);
+        if (engLead) {
+          const gt = parseTableGenderAndType(engLead[1]);
           if (gt.gender && !gender) gender = gt.gender;
           if (gt.paxType && !paxType) {
             paxType = gt.paxType;
             legacyChild = !!gt.legacyChild;
           }
-          cleanCell = leadTitle[2].trim();
+          cleanCell = engLead[2].trim();
+        } else if (!hasExplicitGenderCol) {
+          const vnLead = cleanCell.match(/^(anh|chi|chị|ông|ong|bà|ba)\s+([A-Za-zÀ-ỹ]+.*)$/iu);
+          if (vnLead) {
+            const firstAfter = foldAscii(vnLead[2].split(/\s+/)[0] ?? '');
+            if (VN_SURNAMES.has(firstAfter)) {
+              const gt = parseTableGenderAndType(vnLead[1]);
+              if (gt.gender && !gender) gender = gt.gender;
+              if (gt.paxType && !paxType) {
+                paxType = gt.paxType;
+                legacyChild = !!gt.legacyChild;
+              }
+              cleanCell = vnLead[2].trim();
+            }
+          }
+        }
+        // Strip trailing unambiguous English titles (`NGUYEN VAN AN MR`) inside name cell
+        const engTrail = cleanCell.match(/^(.+?)\s+(mr|mrs|ms|mstr|miss)\.?$/i);
+        if (engTrail) {
+          const gt = parseTableGenderAndType(engTrail[2]);
+          if (gt.gender && !gender) gender = gt.gender;
+          if (gt.paxType && !paxType) {
+            paxType = gt.paxType;
+            legacyChild = !!gt.legacyChild;
+          }
+          cleanCell = engTrail[1].trim();
         }
         if (cleanCell.includes('/')) {
           const pts = cleanCell.split('/').map(p => cleanNameAscii(p)).filter(Boolean);
@@ -366,11 +424,14 @@ export function tryParseTable(
         }
       } else if (role === 'dob') {
         // Keep first valid DOB (never let a second date column overwrite DOB!)
+        // Preserve INVALID_DOB warnings so `31/02/1995` never disappears silently!
         if (!dobIso) {
           const pd = parseTableDob(cell, refYear);
           if (pd.iso) {
             dobIso = pd.iso;
             dobReasons = pd.reasons;
+          } else if (pd.reasons.includes('INVALID_DOB') && !dobReasons.includes('INVALID_DOB')) {
+            dobReasons.push('INVALID_DOB');
           }
         }
       } else if (role === 'doc') {
@@ -391,9 +452,10 @@ export function tryParseTable(
     }
     if (!fullName || fullName.length < 2) continue;
 
-    // Cross-checks
+    // Cross-checks — flag BOTH document AND birthday on CCCD_DOB_MISMATCH (matches validate.ts!)
     if (docType === 'CCCD' && cccdBirthYear && dobIso && Number(dobIso.slice(0, 4)) !== cccdBirthYear) {
       docReasons.push('CCCD_DOB_MISMATCH');
+      if (!dobReasons.includes('CCCD_DOB_MISMATCH')) dobReasons.push('CCCD_DOB_MISMATCH');
     }
     if (docType === 'CCCD' && cccdGender && gender && gender !== cccdGender) {
       docReasons.push('CCCD_GENDER_MISMATCH');
@@ -412,7 +474,9 @@ export function tryParseTable(
       type: missingField<PaxTypeCode>(),
       birthday: dobIso
         ? { status: dobReasons.length ? 'review' : 'accepted', value: dobIso, source: 'rule', confidence: dobReasons.length ? 0.65 : 0.98, span: sp, reasons: dobReasons }
-        : missingField<string>(),
+        : dobReasons.includes('INVALID_DOB')
+          ? { status: 'missing', reasons: ['INVALID_DOB'] }
+          : missingField<string>(),
       documentType: docType && docCode
         ? { status: docReasons.length ? 'review' : 'accepted', value: docType, source: 'rule', confidence: docReasons.length ? 0.65 : 0.98, span: sp, reasons: docReasons }
         : missingField<DocTypeCode>(),
@@ -449,7 +513,7 @@ export function tryParseTable(
 
     const data: PassengerData = {};
     const warnings = new Set<ReasonCode>();
-    let needsReview = false;
+    let needsReview = dobReasons.includes('INVALID_DOB');
     for (const k of Object.keys(fields) as (keyof PassengerFields)[]) {
       const f = fields[k];
       for (const r of f.reasons) warnings.add(r);

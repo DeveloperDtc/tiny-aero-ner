@@ -18,7 +18,7 @@ if command -v npx >/dev/null 2>&1 && [[ -d node_modules/typescript ]]; then
     --target ES2020 --module CommonJS --moduleResolution Node \
     --rewriteRelativeImportExtensions true --skipLibCheck true \
     --strict true --esModuleInterop true \
-    src/index.ts src/types.ts src/normalize.ts src/tokenize.ts src/lexicon.ts \
+    src/index.ts src/hybrid.ts src/core.ts src/types.ts src/normalize.ts src/tokenize.ts src/lexicon.ts \
     src/segment.ts src/validate.ts src/parse.ts src/adapters/lba.ts \
     src/parsers/gds.ts src/parsers/table.ts \
     src/detect/dob.ts src/detect/document.ts src/detect/title.ts src/detect/name.ts \

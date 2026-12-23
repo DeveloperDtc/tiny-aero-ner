@@ -39,7 +39,14 @@ During Round 1 & Round 2 research, `claude-opus-5-6` and `gemini-4-neon` verifie
    - `CHD`: `[flightDate - 12y + 1d, flightDate - 2y]`
    - `INF`: `[flightDate - 2y + 1d, today - 7d]` (upper bound is relative to `today`, **not** `flightDate`).
 
-10. **Always pass explicit `flightDate` from booking context (`src/parse.ts:165`):**
-    - When `opts.flightDate` is omitted, `parsePassengers()` falls back to `today`.
-    - For a passenger turning 2 or 12 between `today` and the actual departure date, omitting `flightDate` can silently assign `INF`/`CHD` instead of `CHD`/`ADT`.
+10. **Always pass explicit `flightDate` from booking context (`src/core.ts`):**
+    - When `opts.flightDate` is omitted, `parsePassengers()` falls back to `today` (and from `v0.5` flags `type` as `review` when DOB sits within ±1 year of the 2y/12y boundary).
     - **Fix:** Always pass the selected itinerary's departure date (`YYYY-MM-DD`) in `parsePassengers(raw, { flightDate })`.
+
+11. **`"undefined undefined"` name leak (`quick-input-passenger-info.tsx:73`, Opus 5.6 audit):**
+    - When a passenger's name is `review` or `missing`, the adapter omits `fullName`/`surname`/`givenName`.
+    - Current LBA code interpolates `${surname} ${givenName}` directly → `"undefined undefined"` → normalized to **`UNDEFINED UNDEFINED`**, which **passes `rxFullName`!**
+    - **Fix:** Guard with `if (!passenger.surname || !passenger.givenName)` and skip autofill / show review prompt instead of filling the form.
+
+12. **Use the 0-KB-weights pure Hybrid entry (`src/hybrid.ts`):**
+    - Import `parsePassengers` / `processString` from `src/hybrid.ts` (or `src/adapters/lba.ts`, which now routes through `src/core.ts`) so `weights.generated.ts` (`64.1 KB`) is never pulled into the LBA / RevoPush OTA bundle.

@@ -158,7 +158,14 @@ function draftToResult(d: GdsDraft, flightDateIso: string, todayIso: string): Pa
   }
 
   const ageType = d.dob ? inferPaxTypeFromDob(d.dob, flightDateIso, todayIso) : null;
-  if (ageType && ageType !== 'OUT_OF_RANGE') {
+  if (ageType === 'OUT_OF_RANGE') {
+    if (d.dob) {
+      fields.birthday = makeField(d.dob, 'review', 'rule', [...d.dobReasons, 'DOB_OUT_OF_RANGE'], d.span);
+    }
+    if (d.paxType) {
+      fields.type = makeField(d.paxType, 'review', 'rule', ['DOB_OUT_OF_RANGE'], d.span);
+    }
+  } else if (ageType) {
     const mismatch =
       d.paxType &&
       d.paxType !== ageType &&
@@ -205,9 +212,14 @@ function draftToResult(d: GdsDraft, flightDateIso: string, todayIso: string): Pa
  * Returns parsed GDS passengers if the input contains GDS passenger records (`NM1`, `1.1`, `SSR DOCS`, `SR DOCS`).
  * Returns `null` if the input does not match GDS format.
  */
+export interface LeftoverLine {
+  readonly text: string;
+  readonly startOffset: number;
+}
+
 export interface GdsParseOutput {
   passengers: PassengerResult[];
-  leftoverLines: string[];
+  leftoverLines: LeftoverLine[];
 }
 
 export function tryParseGds(
@@ -216,30 +228,44 @@ export function tryParseGds(
   todayIso: string,
 ): GdsParseOutput | null {
   const lines = raw.split(/\r?\n/);
-  const gdsLineRe = /^\s*(?:NM\d+|1\.\d+|\d+\.)\s*([A-Za-zÀ-ỹ' -]+\/[A-Za-zÀ-ỹ'0-9 ()-]+)\s*$/u;
+  // Strict GDS line detection:
+  // - `NM1...` and `1.1...` are unambiguous GDS prefixes.
+  // - Plain `1. ...` ONLY matches GDS if surname has NO digits/VN date slashes (e.g. `1. SMITH/JOHN MR`, NOT `2. Nguyễn Văn An 15/03/1995`)!
+  const strongGdsLineRe = /^\s*(?:NM\d+|\d+\.\d+)\s*[A-Za-zÀ-ỹ' -]+\/[A-Za-zÀ-ỹ'0-9 ()-]+$/u;
+  const numberedGdsLineRe = /^\s*\d+\.\s*([A-Za-z' -]+)\/([A-Za-z'0-9 ()-]+)\s*$/;
   const ssrRe = /^\s*(?:SSR|SR)\s*DOCS\b/i;
+
+  const isGdsNameLine = (l: string): boolean => {
+    if (strongGdsLineRe.test(l)) return true;
+    const m = l.match(numberedGdsLineRe);
+    if (!m) return false;
+    // Reject Vietnamese numbered lines containing DD/MM/YYYY!
+    if (/\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/.test(l)) return false;
+    // Must look like `SURNAME/GIVEN` (no digits in surname, >=2 letters before slash)
+    return /^[A-Za-z' -]{2,}$/.test(m[1].trim()) && !/^\s*\d/.test(m[2]);
+  };
 
   let gdsCount = 0;
   for (const l of lines) {
-    if (gdsLineRe.test(l) || ssrRe.test(l)) gdsCount++;
+    if (isGdsNameLine(l) || ssrRe.test(l)) gdsCount++;
   }
   if (gdsCount === 0) return null;
 
   const refYear = Number(todayIso.slice(0, 4)) || 2026;
   const drafts: GdsDraft[] = [];
-  const leftoverLines: string[] = [];
+  const leftoverLines: LeftoverLine[] = [];
   let cursor = 0;
 
   for (const rawLine of lines) {
     const lineStart = raw.indexOf(rawLine, cursor);
     const lineEnd = lineStart + rawLine.length;
-    cursor = lineEnd + 1;
+    cursor = lineEnd;
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
 
-    // 1. SSR DOCS / SR DOCS line: P/VNM/C1234567/VNM/15MAR95/M/15MAR30/SURNAME/GIVEN
+    // 1. SSR DOCS / SR DOCS line: P/VNM/C1234567/VNM/15MAR95/M/[15MAR30]/SURNAME/GIVEN [MR]
     if (ssrRe.test(trimmed)) {
-      const mDoc = trimmed.match(/\b([PI])\/[A-Z]{2,3}\/([A-Z0-9]+)\/[A-Z]{2,3}\/(\d{2}[A-Z]{3}\d{2,4})\/([MF]I?)\/(\d{2}[A-Z]{3}\d{2,4})\/([^/]+)\/([^\s/]+(?:\s+[^\s/]+)*)/i);
+      const mDoc = trimmed.match(/\b([PI])\/[A-Z]{2,3}\/([A-Z0-9]+)\/[A-Z]{2,3}\/(\d{2}[A-Z]{3}\d{2,4})\/([MF]I?)\/(?:\d{2}[A-Z]{3}\d{2,4})?\/([^/]+)\/([^\s/]+(?:\s+[^\s/]+)*)/i);
       if (mDoc) {
         const docType: DocTypeCode = mDoc[1].toUpperCase() === 'I' ? 'CCCD' : 'PASSPORT';
         const docCode = mDoc[2].toUpperCase();
@@ -248,18 +274,35 @@ export function tryParseGds(
         const gRaw = mDoc[4].toUpperCase();
         const gender: GenderCode = gRaw.startsWith('F') ? 'F' : 'M';
         const isInf = gRaw.endsWith('I');
-        const sur = cleanNameAscii(mDoc[6]);
-        const giv = cleanNameAscii(mDoc[7]);
+        const sur = cleanNameAscii(mDoc[5]);
+        // Strip optional trailing GDS title (`MR`, `MS`, `MRS`, `MSTR`, `MISS`) inside SSR DOCS given name
+        const givStripped = stripTrailingTitle(mDoc[6]);
+        const giv = cleanNameAscii(givStripped.given);
         const fullName = `${sur} ${giv}`.trim();
 
-        // Match an existing passenger with same name who does NOT yet have a document (prevents overwriting!)
-        const target = drafts.find(d => d.fullName === fullName && !d.docCode);
+        // CCCD cross-check for `I` docs in SSR DOCS
+        const docReasons: ReasonCode[] = [];
         const dobReasons: ReasonCode[] = [];
         if (dobParsed.twoDigit) dobReasons.push('TWO_DIGIT_YEAR');
         if (isFutureDob) dobReasons.push('DOB_OUT_OF_RANGE');
+        if (docType === 'CCCD' && /^\d{12}$/.test(docCode) && dobParsed.iso) {
+          const cd = Number(docCode[3]);
+          const yy = Number(docCode.slice(4, 6));
+          if (cd >= 0 && cd <= 3) {
+            const cccdYear = (cd <= 1 ? 1900 : 2000) + yy;
+            if (Number(dobParsed.iso.slice(0, 4)) !== cccdYear) {
+              docReasons.push('CCCD_DOB_MISMATCH');
+              dobReasons.push('CCCD_DOB_MISMATCH');
+            }
+          }
+        }
+
+        // Match an existing passenger with same name who does NOT yet have a document (prevents overwriting!)
+        const target = drafts.find(d => d.fullName === fullName && !d.docCode);
         if (target) {
           target.docType = docType;
           target.docCode = docCode;
+          target.docReasons.push(...docReasons);
           if (dobParsed.iso) {
             target.dob = dobParsed.iso;
             target.dobReasons.push(...dobReasons);
@@ -277,25 +320,31 @@ export function tryParseGds(
             dobReasons,
             docType,
             docCode,
-            docReasons: [],
+            docReasons,
             span: [lineStart, lineEnd],
           });
         }
+      } else {
+        // Malformed/incomplete SSR DOCS -> forward to leftoverLines instead of silently dropping!
+        leftoverLines.push({ text: rawLine, startOffset: lineStart });
       }
       continue;
     }
 
-    // 2. GDS name line (`NM1NGUYEN/VAN AN MR(INF/MINH/15NOV25)` or `1.1TRAN/THI BINHMS 15MAR1995`)
+    // 2. Only parse as GDS name line if it passes strict `isGdsNameLine` check
+    if (!isGdsNameLine(trimmed)) {
+      leftoverLines.push({ text: rawLine, startOffset: lineStart });
+      continue;
+    }
     const mName = trimmed.match(/^(?:NM\d+|\d+\.\d+|\d+\.)\s*([^(\r\n]+)(?:\(([^)]+)\))?/i);
     if (!mName) {
-      // Preserve non-GDS lines so mixed inputs (`NM1...` + normal line) never drop passengers!
-      leftoverLines.push(rawLine);
+      leftoverLines.push({ text: rawLine, startOffset: lineStart });
       continue;
     }
     const body = mName[1].trim();
     const paren = mName[2]?.trim();
     if (!body.includes('/')) {
-      leftoverLines.push(rawLine);
+      leftoverLines.push({ text: rawLine, startOffset: lineStart });
       continue;
     }
 
@@ -312,11 +361,12 @@ export function tryParseGds(
       if (pd.iso) {
         dobIso = pd.iso;
         if (pd.twoDigit) dobReasons.push('TWO_DIGIT_YEAR');
+        if (pd.iso > todayIso) dobReasons.push('DOB_OUT_OF_RANGE');
       }
       rest = rest.replace(mDob[0], '').trim();
     }
 
-    // Extract optional trailing passport/CCCD inside body
+    // Extract optional trailing passport/CCCD BEFORE stripping trailing title (fixes "SMITH JOHN MR C"!)
     let docType: DocTypeCode | undefined;
     let docCode: string | undefined;
     const mCccd = rest.match(/\b(\d{12})\b/);
@@ -324,6 +374,13 @@ export function tryParseGds(
       docType = 'CCCD';
       docCode = mCccd[1];
       rest = rest.replace(mCccd[0], '').trim();
+    } else {
+      const mPass = rest.match(/\b([A-Z]{1,2}\d{6,9})\b/i);
+      if (mPass) {
+        docType = 'PASSPORT';
+        docCode = mPass[1].toUpperCase();
+        rest = rest.replace(mPass[0], '').trim();
+      }
     }
 
     const tInfo = stripTrailingTitle(rest);

@@ -1,0 +1,193 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { parsePassengers as parseHybridOnly } from '../src/hybrid.ts';
+import { parsePassengers } from '../src/parse.ts';
+import { foldAscii } from '../src/normalize.ts';
+
+const OPTS = { flightDate: '2026-06-15', today: '2026-01-10' };
+
+describe('v0.5 audit fixes (Opus 5.6 + Gemini 4 Neon)', () => {
+  it('P0-1: departure date (same year) or past header date never shifts DOB/passport across passengers', () => {
+    const msg = [
+      'HN-SG 20/02/2026 VN210',
+      'Nguyễn Văn An 15/03/1995 C1234567',
+      'Trần Thị Bình 20/08/1992 C7654321',
+      'Lê Văn Cường 19/07/1991 C1112223',
+    ].join('\n');
+    const r = parsePassengers(msg, OPTS);
+    assert.equal(r.passengers.length, 3);
+    assert.equal(r.passengers[0].data.birthday, '1995-03-15');
+    assert.equal(r.passengers[0].data.documentCode, 'C1234567');
+    assert.equal(r.passengers[1].data.birthday, '1992-08-20');
+    assert.equal(r.passengers[1].data.documentCode, 'C7654321');
+    assert.equal(r.passengers[2].data.birthday, '1991-07-19');
+    assert.equal(r.passengers[2].data.documentCode, 'C1112223');
+
+    // Past header date before first passenger must not silently shift DOB/doc
+    const pastMsg = [
+      'Gửi ngày 28/12/2025',
+      'Nguyễn Văn An 15/03/1995 C1234567',
+      'Trần Thị Bình 20/08/1992 C7654321',
+    ].join('\n');
+    const rPast = parsePassengers(pastMsg, OPTS);
+    assert.equal(rPast.passengers.length, 2);
+    assert.equal(rPast.passengers[0].fields.birthday.value, '1995-03-15');
+    assert.equal(rPast.passengers[0].needsReview, true);
+    assert.equal(rPast.passengers[1].fields.birthday.value, '1992-08-20');
+  });
+
+  it('P0-2: numbered regular lines are never swallowed by GDS parser; GDS extracts passport & flags future DOB', () => {
+    const mixed = [
+      '1. SMITH/JOHN MR 05MAR1985 E01234567',
+      '2. Nguyễn Văn An 15/03/1995 001095123456',
+    ].join('\n');
+    const r = parsePassengers(mixed, OPTS);
+    assert.equal(r.passengers.length, 2);
+    assert.equal(r.passengers[0].data.fullName, 'SMITH JOHN');
+    assert.equal(r.passengers[0].data.birthday, '1985-03-05');
+    assert.equal(r.passengers[0].data.documentCode, 'E01234567');
+    assert.equal(r.passengers[1].data.fullName, 'NGUYEN VAN AN');
+    assert.equal(r.passengers[1].data.birthday, '1995-03-15');
+    assert.equal(r.passengers[1].data.documentCode, '001095123456');
+
+    const future = parsePassengers('1.1NGUYEN/VAN AN MR 15MAR2026', OPTS);
+    assert.equal(future.passengers.length, 1);
+    assert.equal(future.passengers[0].fields.birthday.status, 'review');
+    assert.ok(future.passengers[0].warnings.includes('DOB_OUT_OF_RANGE'));
+
+    const ssrNoExp = parsePassengers('SSR DOCS VN HK1 P/VNM/C1234567/VNM/15MAR95/M//NGUYEN/VAN AN MR', OPTS);
+    assert.equal(ssrNoExp.passengers.length, 1);
+    assert.equal(ssrNoExp.passengers[0].data.fullName, 'NGUYEN VAN AN');
+    assert.equal(ssrNoExp.passengers[0].data.documentCode, 'C1234567');
+  });
+
+  it('P0-3: combinatorial Vietnamese names (title, lower accented, lower unaccented, ALL-CAPS prose)', () => {
+    const surnames = ['Nguyễn', 'Trần', 'Lê', 'Phạm', 'Hoàng', 'Đặng', 'Bùi', 'Đoàn'];
+    const middles = ['Văn', 'Thị', 'Minh', 'Ngọc', 'Phương', 'Bảo'];
+    const givens = ['An', 'Bình', 'Hoa', 'Lan', 'Hân', 'Bảy', 'Cáp', 'Sinh', 'Tâm', 'Tuấn'];
+
+    let checked = 0;
+    for (const s of surnames) {
+      for (const m of middles) {
+        for (const g of givens) {
+          const expected = foldAscii(`${s} ${m} ${g}`).toUpperCase();
+          for (const variant of [
+            `${s} ${m} ${g}`,
+            `${s} ${m} ${g}`.toLowerCase(),
+            foldAscii(`${s} ${m} ${g}`),
+          ]) {
+            const r = parsePassengers(`${variant} 15/03/1995`, OPTS);
+            assert.equal(
+              r.passengers[0]?.data.fullName,
+              expected,
+              `Failed variant "${variant}": got ${JSON.stringify(r.passengers[0]?.data)}`,
+            );
+            assert.equal(r.passengers[0]?.data.birthday, '1995-03-15', `Lost DOB on "${variant}"`);
+            checked++;
+          }
+        }
+      }
+    }
+    assert.ok(checked >= 1000);
+
+    // ALL-CAPS prose prefix
+    const caps = parsePassengers('DAT VE CHO NGUYEN VAN AN 15/03/1995 001095123456', OPTS);
+    assert.equal(caps.passengers.length, 1);
+    assert.equal(caps.passengers[0].data.fullName, 'NGUYEN VAN AN');
+
+    // Price enquiry zero-passenger
+    const enquiry = parsePassengers('Báo giá vé HN-SG thứ hai tuần sau giúp mình', OPTS);
+    assert.equal(enquiry.passengers.length, 0);
+  });
+
+  it('P0-4: trailing gender nam/nữ after 3-word name is NOT swallowed; 3-word names ending in Nam/Nữ stay intact', () => {
+    const r1 = parsePassengers('Nguyễn Thị Lan nữ 20/08/1992', OPTS);
+    assert.equal(r1.passengers[0].data.fullName, 'NGUYEN THI LAN');
+    assert.equal(r1.passengers[0].data.gender, 'F');
+
+    const r2 = parsePassengers('Lê Minh Tuấn nam 15/03/1995', OPTS);
+    assert.equal(r2.passengers[0].data.fullName, 'LE MINH TUAN');
+    assert.equal(r2.passengers[0].data.gender, 'M');
+
+    for (const keepName of ['Trần Phương Nam', 'Lê Bảo Nam', 'Nguyễn Nhật Nam', 'Phạm Thanh Nữ']) {
+      const r = parsePassengers(`${keepName} 15/03/1995`, OPTS);
+      assert.equal(r.passengers[0].data.fullName, foldAscii(keepName).toUpperCase());
+    }
+  });
+
+  it('P0-5 & table fixes: ragged comma rows, explicit gender col, surname Ông, Cấp ngày, CCCD_DOB_MISMATCH, INVALID_DOB', () => {
+    const ragged = [
+      'Nguyễn Văn An, Mr, 15/03/1995, 001095123456',
+      'Trần Thị Bình, Ms, 20/08/1992, 079192654321',
+      'Lê Minh Khang, 10/04/2020, 001220123456',
+    ].join('\n');
+    const rRag = parsePassengers(ragged, OPTS);
+    assert.equal(rRag.passengers.length, 3);
+    assert.equal(rRag.passengers[2].data.birthday, '2020-04-10');
+    assert.equal(rRag.passengers[2].data.documentCode, '001220123456');
+
+    const tsv = [
+      'STT\tHọ tên\tGiới tính\tNgày sinh\tCấp ngày',
+      '1\tAnh Thư\tNữ\t15/03/1995\t10/10/2021',
+      '2\tÔng Văn Minh\tNam\t20/08/1992\t11/11/2021',
+    ].join('\n');
+    const rTsv = parsePassengers(tsv, OPTS);
+    assert.equal(rTsv.passengers.length, 2);
+    assert.equal(rTsv.passengers[0].data.fullName, 'ANH THU');
+    assert.equal(rTsv.passengers[0].data.gender, 'F');
+    assert.equal(rTsv.passengers[0].data.birthday, '1995-03-15');
+    assert.equal(rTsv.passengers[1].data.fullName, 'ONG VAN MINH');
+    assert.equal(rTsv.passengers[1].data.gender, 'M');
+
+    const badCccd = 'STT\tHọ tên\tNgày sinh\tCCCD\n1\tNguyễn Văn An\t15/03/1995\t001090123456\n2\tTrần Thị Bình\t20/08/1992\t079192654321';
+    const rMismatch = parsePassengers(badCccd, OPTS);
+    assert.equal(rMismatch.passengers[0].fields.documentCode.status, 'review');
+    assert.equal(rMismatch.passengers[0].fields.birthday.status, 'review');
+    assert.ok(rMismatch.passengers[0].fields.birthday.reasons.includes('CCCD_DOB_MISMATCH'));
+
+    const invDob = 'STT\tHọ tên\tNgày sinh\tCCCD\n1\tNguyễn Văn An\t31/02/1995\t001095123456\n2\tTrần Thị Bình\t20/08/1992\t079192654321';
+    const rInv = parsePassengers(invDob, OPTS);
+    assert.equal(rInv.passengers[0].needsReview, true);
+    assert.ok(rInv.passengers[0].warnings.includes('INVALID_DOB'));
+  });
+
+  it('ethnic names, Zalo pronoun c/vk, BMV airport code, contact lines, order preservation, pure hybrid entry', () => {
+    assert.equal(parsePassengers('Mùa A Sinh 15/03/1995 014095123456', OPTS).passengers[0]?.data.fullName, 'MUA A SINH');
+    assert.equal(parsePassengers("k'bình 15/03/1995 068095123456", OPTS).passengers[0]?.data.fullName, 'K BINH');
+    assert.equal(parsePassengers('vang a pao 15/03/1995', OPTS).passengers[0]?.data.fullName, 'VANG A PAO');
+    assert.equal(parsePassengers('c Trần Thị Lan 20/08/1992 079192654321', OPTS).passengers[0]?.data.fullName, 'TRAN THI LAN');
+
+    // Buôn Ma Thuột IATA BMV must NOT become a passenger
+    assert.equal(parsePassengers('HAN-BMV 15/03/2026', OPTS).passengers.length, 0);
+
+    // Contact lines with title dot, phone dots, or newline must not spawn phantoms
+    const ct = parsePassengers('Nguyễn Văn An 15/03/1995\nLiên hệ:\nAnh Dũng 0987654321', OPTS);
+    assert.equal(ct.passengers.length, 1);
+    assert.equal(ct.passengers[0].data.fullName, 'NGUYEN VAN AN');
+
+    const ct2 = parsePassengers('Nguyễn Văn An 15/03/1995\nLiên hệ: Ms. Trần Thị Bình 0987.654.321 C1234567', OPTS);
+    assert.equal(ct2.passengers.length, 1);
+
+    // Landline 02438251234 rejected as phone, not CCCD
+    const ll = parsePassengers('Nguyễn Văn An 15/03/1995 02438251234', OPTS);
+    assert.equal(ll.passengers[0].data.documentCode, undefined);
+
+    // Order preserved when table short row precedes table rows
+    const ord = [
+      'Nguyễn Hoàng Anh, 15/03/1995',
+      'Lê Văn Nam, Nam, 20/08/1992, 001092123456',
+      'Phạm Thanh Nữ, Nữ, 10/10/1994, 079194123456',
+    ].join('\n');
+    const rOrd = parsePassengers(ord, OPTS);
+    assert.equal(rOrd.passengers[0].data.fullName, 'NGUYEN HOANG ANH');
+
+    // Pure hybrid entry point works identically without loading CRF weights
+    const h = parseHybridOnly('Nguyễn Văn An 15/03/1995 001095123456', OPTS);
+    assert.equal(h.engine, 'hybrid');
+    assert.equal(h.passengers[0].data.fullName, 'NGUYEN VAN AN');
+
+    // Missing flightDate warns when DOB sits near 12y boundary
+    const bnd = parsePassengers('Bé Nguyễn Minh An 01/03/2014', { today: '2026-01-10' });
+    assert.equal(bnd.passengers[0].fields.type.status, 'review');
+  });
+});

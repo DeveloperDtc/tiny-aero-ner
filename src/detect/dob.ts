@@ -11,6 +11,7 @@ import {
   VIETNAMESE_DAY_WORD,
   VIETNAMESE_MONTH_WORD,
   VIETNAMESE_YEAR_WORD,
+  VN_MIDDLE_WORDS,
 } from '../lexicon.ts';
 import type { Token } from '../tokenize.ts';
 import type { ReasonCode, Span } from '../types.ts';
@@ -111,9 +112,16 @@ function normalizeCueWindow(tokens: readonly Token[], startIdx: number): {
     last1 === 'han' &&
     (last1Raw === 'hạn' ||
       (!/[âàáảã]/.test(last1Raw) && (prev2 === 'het' || prev2 === 'thoi' || prev2 === 'qua' || prev2 === 'den')));
+  // IMPORTANT: "Cáp" (Vietnamese given name!) folds to "cap" — ONLY treat "cap" as expiry cue when
+  // raw word is "cấp" OR preceded by "ngay"/"noi"/"duoc"!
+  const isCapExpiry =
+    last1 === 'cap' &&
+    (last1Raw === 'cấp' ||
+      (!/[áàảãạ]/.test(last1Raw) && (prev2 === 'ngay' || prev2 === 'noi' || prev2 === 'duoc')));
   if (
-    (last1 !== 'han' && EXPIRY_LABEL_WORDS.has(last1)) ||
+    (last1 !== 'han' && last1 !== 'cap' && EXPIRY_LABEL_WORDS.has(last1)) ||
     isHanExpiry ||
+    isCapExpiry ||
     EXPIRY_LABEL_WORDS.has(last2) ||
     joined.includes('hethan') ||
     joined.includes('ngaycap') ||
@@ -125,15 +133,21 @@ function normalizeCueWindow(tokens: readonly Token[], startIdx: number): {
   ) {
     isExpiryCue = true;
   }
+  // IMPORTANT: "Bảy"/"Bẩy" (Vietnamese given name!) folds to "bay" — NOT a flight cue!
+  // Also skip unaccented "bay" right after ANY Vietnamese middle name ("nguyen phuong bay 15/03/1995").
+  const isBayFlight =
+    last1 === 'bay' &&
+    !/[ảẩ]/.test(last1Raw) &&
+    !VN_MIDDLE_WORDS.has(prev2);
   if (
-    FLIGHT_LABEL_WORDS.has(last1) ||
+    (last1 !== 'bay' && FLIGHT_LABEL_WORDS.has(last1)) ||
+    isBayFlight ||
     FLIGHT_LABEL_WORDS.has(last2) ||
     joined.includes('ngaybay') ||
     joined.includes('ngaydi') ||
     joined.includes('ngayve') ||
     joined.includes('khoihanh') ||
     joined.includes('xuatphat') ||
-    last1 === 'bay' ||
     last1 === 'di' ||
     last1 === 've'
   ) {
@@ -152,7 +166,7 @@ function classifyDateCandidate(
   m: number,
   d: number,
   extraReasons: ReasonCode[],
-  referenceYear: number,
+  todayIso: string,
 ): DateCandidate {
   const cue = normalizeCueWindow(tokens, tStart);
   const reasons: ReasonCode[] = [...extraReasons];
@@ -172,10 +186,12 @@ function classifyDateCandidate(
     };
   }
 
+  const iso = formatCivilDate(y, m, d);
+
   if (cue.isExpiryCue) {
     return {
       kind: 'non_dob',
-      isoDate: formatCivilDate(y, m, d),
+      isoDate: iso,
       rawText,
       span,
       tokenStart: tStart,
@@ -188,7 +204,7 @@ function classifyDateCandidate(
   if (cue.isFlightCue && !cue.isDobCue) {
     return {
       kind: 'non_dob',
-      isoDate: formatCivilDate(y, m, d),
+      isoDate: iso,
       rawText,
       span,
       tokenStart: tStart,
@@ -198,17 +214,18 @@ function classifyDateCandidate(
       reasons: ['FLIGHT_NO_REJECTED'],
     };
   }
-  // Dates strictly in the future (after reference year) without DOB cue are almost certainly flight/expiry dates.
-  if (y > referenceYear && !cue.isDobCue) {
+  // Any date strictly after `todayIso` (same year OR future year) without an explicit DOB cue
+  // is a flight/departure/expiry date, NEVER a birthday! (Fixes Opus & Neon P0-1!)
+  if (iso > todayIso && !cue.isDobCue) {
     return {
       kind: 'non_dob',
-      isoDate: formatCivilDate(y, m, d),
+      isoDate: iso,
       rawText,
       span,
       tokenStart: tStart,
       tokenEnd: tEnd,
       hasCue: false,
-      confidence: 0.85,
+      confidence: 0.9,
       reasons: ['DOC_EXPIRED_OR_EXPIRY_CUE'],
     };
   }
@@ -216,7 +233,7 @@ function classifyDateCandidate(
   const conf = reasons.length > 0 ? 0.65 : cue.isDobCue ? 0.99 : 0.95;
   return {
     kind: 'dob',
-    isoDate: formatCivilDate(y, m, d),
+    isoDate: iso,
     rawText,
     span,
     tokenStart: tStart,
@@ -252,7 +269,7 @@ export function detectDates(
       const d = Number(t0.clean);
       const m = Number(tokens[i + 2].clean);
       const y = Number(tokens[i + 4].clean);
-      results.push(classifyDateCandidate(tokens, raw, start, i + 5, y, m, d, [], refYear));
+      results.push(classifyDateCandidate(tokens, raw, start, i + 5, y, m, d, [], todayIso));
       i += 4;
       continue;
     }
@@ -273,7 +290,7 @@ export function detectDates(
       const mStr = tokens[i + 2].clean.replace(/[Oo]/g, '0');
       const d = Number(dStr), m = Number(mStr), y = Number(tokens[i + 4].clean);
       if (isValidCivilDate(y, m, d)) {
-        results.push(classifyDateCandidate(tokens, raw, i, i + 5, y, m, d, ['LOW_CONFIDENCE'], refYear));
+        results.push(classifyDateCandidate(tokens, raw, i, i + 5, y, m, d, ['LOW_CONFIDENCE'], todayIso));
         i += 4;
         continue;
       }
@@ -290,7 +307,7 @@ export function detectDates(
     ) {
       const d = Number(t0.clean), m = Number(tokens[i + 3].clean), y = Number(tokens[i + 5].clean);
       if (isValidCivilDate(y, m, d)) {
-        results.push(classifyDateCandidate(tokens, raw, i, i + 6, y, m, d, ['LOW_CONFIDENCE'], refYear));
+        results.push(classifyDateCandidate(tokens, raw, i, i + 6, y, m, d, ['LOW_CONFIDENCE'], todayIso));
         i += 5;
         continue;
       }
@@ -314,7 +331,7 @@ export function detectDates(
         const y = Number(a);
         const m = Number(b);
         const d = Number(c);
-        results.push(classifyDateCandidate(tokens, raw, i, i + 5, y, m, d, [], refYear));
+        results.push(classifyDateCandidate(tokens, raw, i, i + 5, y, m, d, [], todayIso));
         i += 4;
         continue;
       }
@@ -335,7 +352,7 @@ export function detectDates(
           m = n1;
           reasons.push('AMBIGUOUS_DATE_ORDER');
         }
-        results.push(classifyDateCandidate(tokens, raw, i, i + 5, y, m, d, reasons, refYear));
+        results.push(classifyDateCandidate(tokens, raw, i, i + 5, y, m, d, reasons, todayIso));
         i += 4;
         continue;
       }
@@ -356,7 +373,7 @@ export function detectDates(
         const d = Number(t0.clean);
         const m = Number(tokens[i + 1].clean);
         const y = Number(tokens[i + 2].clean);
-        results.push(classifyDateCandidate(tokens, raw, i, i + 3, y, m, d, [], refYear));
+        results.push(classifyDateCandidate(tokens, raw, i, i + 3, y, m, d, [], todayIso));
         i += 2;
         continue;
       }
@@ -374,7 +391,7 @@ export function detectDates(
           y = expandTwoDigitYear(y, refYear);
           reasons.push('TWO_DIGIT_YEAR');
         }
-        results.push(classifyDateCandidate(tokens, raw, i, i + 1, y, m, d, reasons, refYear));
+        results.push(classifyDateCandidate(tokens, raw, i, i + 1, y, m, d, reasons, todayIso));
         continue;
       }
     }
@@ -397,7 +414,7 @@ export function detectDates(
         y = expandTwoDigitYear(y, refYear);
         reasons.push('TWO_DIGIT_YEAR');
       }
-      results.push(classifyDateCandidate(tokens, raw, i, i + 3, y, m, d, reasons, refYear));
+      results.push(classifyDateCandidate(tokens, raw, i, i + 3, y, m, d, reasons, todayIso));
       i += 2;
       continue;
     }
@@ -410,7 +427,7 @@ export function detectDates(
       const y = Number(s.slice(4, 8));
       const cue = normalizeCueWindow(tokens, i);
       if (isValidCivilDate(y, m, d) && y >= 1915 && y <= refYear + 5) {
-        results.push(classifyDateCandidate(tokens, raw, i, i + 1, y, m, d, [], refYear));
+        results.push(classifyDateCandidate(tokens, raw, i, i + 1, y, m, d, [], todayIso));
         continue;
       }
       // Also check YYYYMMDD when cued or unambiguous
@@ -418,7 +435,7 @@ export function detectDates(
       const m2 = Number(s.slice(4, 6));
       const d2 = Number(s.slice(6, 8));
       if (cue.isDobCue && isValidCivilDate(y2, m2, d2) && y2 >= 1915 && y2 <= refYear) {
-        results.push(classifyDateCandidate(tokens, raw, i, i + 1, y2, m2, d2, [], refYear));
+        results.push(classifyDateCandidate(tokens, raw, i, i + 1, y2, m2, d2, [], todayIso));
         continue;
       }
     }

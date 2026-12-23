@@ -22,8 +22,10 @@ const SAMPLE_10_PAX = [
 ].join('\n');
 
 function bench(label: string, useCrf: boolean, iters = 200): void {
-  // Warmup
-  for (let i = 0; i < 20; i++) parsePassengers(SAMPLE_10_PAX, { flightDate: '2026-06-15', today: '2026-01-10', useCrf });
+  // Warmup + sanity check that all 10 passengers and DOBs parse cleanly
+  const sample = parsePassengers(SAMPLE_10_PAX, { flightDate: '2026-06-15', today: '2026-01-10', useCrf });
+  const dobCount = sample.passengers.filter(p => p.fields.birthday.value).length;
+  for (let i = 0; i < 19; i++) parsePassengers(SAMPLE_10_PAX, { flightDate: '2026-06-15', today: '2026-01-10', useCrf });
 
   const times: number[] = [];
   for (let i = 0; i < iters; i++) {
@@ -36,7 +38,7 @@ function bench(label: string, useCrf: boolean, iters = 200): void {
   const p95 = times[Math.floor(times.length * 0.95)];
   const p99 = times[Math.floor(times.length * 0.99)];
   console.log(
-    `${label.padEnd(16)} | 10-pax batch p50=${p50.toFixed(2)}ms p95=${p95.toFixed(2)}ms p99=${p99.toFixed(2)}ms | per-pax p95=${(p95 / 10).toFixed(2)}ms`,
+    `${label.padEnd(16)} | 10-pax batch p50=${p50.toFixed(2)}ms p95=${p95.toFixed(2)}ms p99=${p99.toFixed(2)}ms | per-pax p95=${(p95 / 10).toFixed(2)}ms | sanity=${sample.passengers.length} pax, ${dobCount} DOBs`,
   );
 }
 

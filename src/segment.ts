@@ -280,12 +280,46 @@ export function segmentPassengers(
 
   const warnings: ReasonCode[] = [];
 
+  // Guard against leading uncued message dates before the first name on a separate line
+  // (e.g., `Gửi ngày 28/12/2025\nNguyễn Văn An 15/03/1995 C1234567` — NEVER shift DOB/DOC across passengers!)
+  const firstNameItem = items.find(x => x.kind === 'name');
+  const firstDobLine = items.find(x => x.kind === 'dob')?.lineIdx ?? -1;
+  const nameLinesBeforeOrAt = firstNameItem ? firstNameItem.lineIdx : -1;
+  const filteredItems: SpanItem[] = [];
+  let droppedLeadingDate = false;
+  if (firstNameItem && firstDobLine >= 0 && firstDobLine < nameLinesBeforeOrAt) {
+    const namesOnFirstNameLine = items.filter(x => x.kind === 'name' && x.lineIdx === nameLinesBeforeOrAt);
+    const hasDobOnFirstNameLine = items.some(x => x.kind === 'dob' && x.lineIdx === nameLinesBeforeOrAt);
+    // Check if the leading date sits on a header/non-labeled line with NO `ns/sn/dob/sinh` cue
+    const leadingDobs = items.filter((x): x is Extract<SpanItem, { kind: 'dob' }> => x.kind === 'dob' && x.lineIdx < nameLinesBeforeOrAt);
+    const isColumnLike = detectColumnPaste(items);
+    if (!isColumnLike && leadingDobs.length === 1 && !leadingDobs[0].value.hasCue && (hasDobOnFirstNameLine || namesOnFirstNameLine.length > 0)) {
+      const leadDob = leadingDobs[0];
+      const leadLineHasDoc = items.some(x => x.kind === 'doc' && x.lineIdx === leadDob.lineIdx);
+      if (!leadLineHasDoc && hasDobOnFirstNameLine) {
+        droppedLeadingDate = true;
+        warnings.push('UNASSIGNED_TOKENS_DROPPED');
+        for (const it of items) {
+          if (it === leadDob) continue;
+          filteredItems.push(it);
+        }
+      } else {
+        filteredItems.push(...items);
+      }
+    } else {
+      filteredItems.push(...items);
+    }
+  } else {
+    filteredItems.push(...items);
+  }
+  const activeItems = filteredItems;
+
   // Special case: column paste (stacked names, DOBs, docs in ANY block order)
-  if (detectColumnPaste(items)) {
-    const colNames = items.filter((x): x is Extract<SpanItem, { kind: 'name' }> => x.kind === 'name');
-    const colDobs = items.filter((x): x is Extract<SpanItem, { kind: 'dob' }> => x.kind === 'dob');
-    const colDocs = items.filter((x): x is Extract<SpanItem, { kind: 'doc' }> => x.kind === 'doc');
-    const colTitles = items.filter((x): x is Extract<SpanItem, { kind: 'title' }> => x.kind === 'title');
+  if (detectColumnPaste(activeItems)) {
+    const colNames = activeItems.filter((x): x is Extract<SpanItem, { kind: 'name' }> => x.kind === 'name');
+    const colDobs = activeItems.filter((x): x is Extract<SpanItem, { kind: 'dob' }> => x.kind === 'dob');
+    const colDocs = activeItems.filter((x): x is Extract<SpanItem, { kind: 'doc' }> => x.kind === 'doc');
+    const colTitles = activeItems.filter((x): x is Extract<SpanItem, { kind: 'title' }> => x.kind === 'title');
 
     const verified = isColumnPasteVerifiedByCccd(colNames, colDobs, colDocs);
     const groups: RawPassengerGroup[] = colNames.map((n, idx) => ({
@@ -299,8 +333,29 @@ export function segmentPassengers(
     return { groups, isColumnPaste: true, warnings };
   }
 
-  const fwd = runAccumulator(items, tokens, 'forward');
-  const bwd = runAccumulator(items, tokens, 'backward');
+  const fwd = runAccumulator(activeItems, tokens, 'forward');
+  const bwd = runAccumulator(activeItems, tokens, 'backward');
+
+  // If a leading stray date was dropped, OR if multiple names sit on one line while DOB/doc lines follow separately
+  // (`An, Bình\n15/03/1995\n20/08/1992`), mark affected groups as ASSIGNMENT_AMBIGUOUS so nothing is silently swapped!
+  if (droppedLeadingDate && fwd.length > 0) {
+    fwd[0].reasons.push('ASSIGNMENT_AMBIGUOUS');
+    if (!warnings.includes('ASSIGNMENT_AMBIGUOUS')) warnings.push('ASSIGNMENT_AMBIGUOUS');
+  }
+  const allActiveNames = activeItems.filter(x => x.kind === 'name');
+  const allActiveDobs = activeItems.filter(x => x.kind === 'dob');
+  if (allActiveNames.length >= 2 && allActiveDobs.length >= 1) {
+    const firstLineNames = allActiveNames.filter(n => n.lineIdx === allActiveNames[0].lineIdx);
+    const dobsOnLaterLines = allActiveDobs.filter(d => d.lineIdx > allActiveNames[0].lineIdx);
+    const docsOnLaterLines = activeItems.filter(x => x.kind === 'doc' && x.lineIdx > allActiveNames[0].lineIdx);
+    if (firstLineNames.length >= 2 && (dobsOnLaterLines.length > 0 || docsOnLaterLines.length > 0)) {
+      const noDobOnFirstLine = !allActiveDobs.some(d => d.lineIdx === allActiveNames[0].lineIdx);
+      if (noDobOnFirstLine) {
+        for (const g of fwd) g.reasons.push('ASSIGNMENT_AMBIGUOUS');
+        if (!warnings.includes('ASSIGNMENT_AMBIGUOUS')) warnings.push('ASSIGNMENT_AMBIGUOUS');
+      }
+    }
+  }
 
   // Compare forward vs backward bindings; if they disagree on title/dob/doc assignment, flag ambiguity!
   if (fwd.length === bwd.length) {
@@ -319,6 +374,18 @@ export function segmentPassengers(
       g.reasons.push('ASSIGNMENT_AMBIGUOUS');
     }
     warnings.push('ASSIGNMENT_AMBIGUOUS');
+  }
+
+  // Also attach invalid DOBs to the passenger group on the same line so `needsReview` is true!
+  for (const d of dobs) {
+    if (d.reasons.includes('INVALID_DOB')) {
+      const ln = getLineIdx(tokens, d.tokenStart);
+      const hit = fwd.find(g => g.name && getLineIdx(tokens, g.name.tokenStart) === ln);
+      if (hit && !hit.reasons.includes('INVALID_DOB')) {
+        hit.reasons.push('INVALID_DOB');
+      }
+      if (!warnings.includes('INVALID_DOB')) warnings.push('INVALID_DOB');
+    }
   }
 
   return { groups: fwd, isColumnPaste: false, warnings };

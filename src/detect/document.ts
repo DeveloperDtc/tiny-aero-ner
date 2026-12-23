@@ -34,6 +34,7 @@ export interface DocumentCandidate {
 }
 
 const VN_MOBILE_RE = /^(?:0[35789]\d{8}|84[35789]\d{8})$/;
+const VN_LANDLINE_RE = /^(?:02\d{9}|842\d{9})$/;
 
 function getCueContext(tokens: readonly Token[], startIdx: number): {
   hasPassportCue: boolean;
@@ -210,7 +211,7 @@ export function detectDocuments(
       const spaced = trySpacedDigits(tokens, i);
       if (spaced && !isInsideDob(spaced.endIdx - 1)) {
         const d = spaced.digits;
-        if (VN_MOBILE_RE.test(d) || cue.hasPhoneCue) {
+        if (VN_MOBILE_RE.test(d) || VN_LANDLINE_RE.test(d) || cue.hasPhoneCue) {
           results.push({
             kind: 'phone',
             code: d,
@@ -274,7 +275,7 @@ export function detectDocuments(
       const d = t.clean;
 
       // Phone check ALWAYS beats CCCD unless explicit ID cue overrides (never happens in practice for 09x mobile)
-      if ((VN_MOBILE_RE.test(d) || cue.hasPhoneCue) && !cue.hasIdCue && !cue.hasPassportCue) {
+      if ((VN_MOBILE_RE.test(d) || VN_LANDLINE_RE.test(d) || cue.hasPhoneCue) && !cue.hasIdCue && !cue.hasPassportCue) {
         if (d.length >= 9) {
           results.push({
             kind: 'phone',
@@ -519,8 +520,8 @@ export function detectDocuments(
           });
           continue;
         }
-        // Ambiguous real VN P-series passport vs LBA prefix: P\d{7,8} or P[A-Z]\d{7} without cue -> REVIEW
-        if (/^P\d{7,8}$/.test(upper) || /^P[A-Z]\d{7}$/.test(upper)) {
+        // Ambiguous real VN P-series passport vs LBA prefix: P\d{7,9} or P[A-Z]\d{7} without cue -> REVIEW
+        if (/^P\d{7,9}$/.test(upper) || /^P[A-Z]\d{7}$/.test(upper)) {
           results.push({
             kind: 'document',
             docType: 'PASSPORT',

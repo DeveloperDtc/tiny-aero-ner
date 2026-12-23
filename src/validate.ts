@@ -85,6 +85,7 @@ export function validateAndBuildPassenger(
   group: RawPassengerGroup,
   flightDateIso: string,
   todayIso: string,
+  flightDateDefaulted = false,
 ): PassengerResult {
   const groupReasons = [...new Set(group.reasons)];
   const isColumnPaste = groupReasons.includes('COLUMN_PASTE_REVIEW');
@@ -122,12 +123,12 @@ export function validateAndBuildPassenger(
       nReasons.includes('COLUMN_PASTE_REVIEW')
         ? 'review'
         : 'accepted';
-    fields.fullName = makeField(n.fullName, nStatus, 'rule', n.confidence, nReasons, n.span);
+    fields.fullName = makeField(n.fullName, nStatus, n.source ?? 'rule', n.confidence, nReasons, n.span);
     if (n.surname) {
-      fields.surname = makeField(n.surname, nStatus, 'rule', n.confidence, nReasons, n.span);
+      fields.surname = makeField(n.surname, nStatus, n.source ?? 'rule', n.confidence, nReasons, n.span);
     }
     if (n.givenName) {
-      fields.givenName = makeField(n.givenName, nStatus, 'rule', n.confidence, nReasons, n.span);
+      fields.givenName = makeField(n.givenName, nStatus, n.source ?? 'rule', n.confidence, nReasons, n.span);
     }
   }
 
@@ -256,6 +257,21 @@ export function validateAndBuildPassenger(
 
   // Finalize Passenger Type (priority: DOB+flightDate age bound > explicit title)
   const ageType = resolvedDob ? inferPaxTypeFromDob(resolvedDob, flightDateIso, todayIso) : null;
+  // If caller omitted `flightDate`, warn when DOB sits within 1 year of the 2y or 12y age boundary!
+  let missingFlightDateBoundaryRisk = false;
+  if (flightDateDefaulted && resolvedDob && ageType && ageType !== 'OUT_OF_RANGE') {
+    const dobMs = toUtcMs(resolvedDob);
+    const tod = parseCivilDate(todayIso);
+    if (dobMs !== null && tod) {
+      const b2Lo = addYearsUtc(tod, -3);
+      const b2Hi = addYearsUtc(tod, -1);
+      const b12Lo = addYearsUtc(tod, -13);
+      const b12Hi = addYearsUtc(tod, -11);
+      if ((dobMs >= b2Lo && dobMs <= b2Hi) || (dobMs >= b12Lo && dobMs <= b12Hi)) {
+        missingFlightDateBoundaryRisk = true;
+      }
+    }
+  }
   if (ageType === 'OUT_OF_RANGE') {
     if (fields.birthday.status === 'accepted') {
       fields.birthday = makeField(
@@ -293,6 +309,7 @@ export function validateAndBuildPassenger(
       const tReasons: ReasonCode[] = [];
       if (isColumnPaste) tReasons.push('COLUMN_PASTE_REVIEW');
       if (isAssignAmb) tReasons.push('ASSIGNMENT_AMBIGUOUS');
+      if (missingFlightDateBoundaryRisk) tReasons.push('LOW_CONFIDENCE');
       if (fields.birthday.status === 'review') tReasons.push(...fields.birthday.reasons);
       fields.type = makeField(
         ageType,

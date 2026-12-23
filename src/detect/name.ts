@@ -28,6 +28,7 @@ export interface NameCandidate {
   readonly tokenStart: number;
   readonly tokenEnd: number; // exclusive
   readonly confidence: number;
+  readonly source?: 'rule' | 'crf';
   readonly reasons: readonly ReasonCode[];
 }
 
@@ -69,7 +70,7 @@ const HARD_NON_NAME_WORDS = new Set([
   'cccd', 'cmnd', 'cmt', 'ccdc', 'passport', 'hochieu', 'dob', 'birthday',
   'ngaysinh', 'ngaysih', 'namsinh', 'gioitinh', 'hoten', 'fullname', 'surname',
   'givenname', 'phone', 'sdt', 'hotline', 'email', 'gmail', 'flight', 'zalo',
-  'sgn', 'dad', 'cxr', 'pqc', 'hph', 'dli', 'vca', 'hui', 'vii', 'bkk', 'sin',
+  'sgn', 'dad', 'cxr', 'pqc', 'hph', 'dli', 'vca', 'hui', 'vii', 'bmv', 'bkk', 'sin',
   'icn', 'nrt', 'hnd', 'kix', 'tpe', 'hkg', 'kul', 'syd', 'mel', 'cdg', 'lhr',
   'sg', 'hn', 'hcm', 'dn', 'vnd', 'vcb', 'tcb', 'mb', 'acb', 'bidv', 'stk',
   'stt', 'hello', 'dear', 'thanks', 'tks', 'ok', 'oke', 'okay', 'list', 'info',
@@ -78,6 +79,32 @@ const HARD_NON_NAME_WORDS = new Set([
   'sn', 'ns',
 ]);
 
+/** Unambiguous prose verbs/fillers/pronouns stripped from leading/trailing name boundaries regardless of casing. */
+const STRONG_EDGE_PROSE = new Set([
+  'dat', 'book', 'booking', 'giup', 'cho', 'voi', 'va', 'cung', 'nha', 'nhe', 'nho',
+  'gui', 'danh', 'sach', 'ds', 'list', 'hanh', 'khach', 'hk', 'pax', 'xuat', 've',
+  'chuyen', 'chang', 'khu', 'hoi', 'bao', 'gia', 'check', 'xin', 'ho', 'ten', 'thong',
+  'tin', 'can', 'muon', 'oi', 'alo', 'chao', 'hi', 'hello', 'dear', 'ok', 'oke', 'okay',
+  'thanks', 'thank', 'tks', 'cam', 'on', 'mua', 'xem', 'tim', 'giu', 'chot', 'dum',
+  'vk', 'ck', 'nguoi', 'tuan', 'sau', 'truoc', 'ngay', 'thang', 'nay', 'mai', 'hom',
+  'c', 'e', 'k', 'ko', 'khong', 'da', 'vang', 'la', 'cua', 'minh', 'ban', 'day', 'di',
+  'bay', 'tu', 'den', 'tai', 'gio', 'sang', 'chieu', 'toi', 'dem',
+]);
+
+/** Ethnic minority surnames where `<surname> a <given>` is a real name (incl. lowercase unaccented). */
+const ETHNIC_INFIX_SURNAMES = new Set([
+  'mua', 'chang', 'thao', 'vang', 'giang', 'sung', 'lo', 'ho', 'ly', 'vu', 'lau',
+]);
+
+/** Words that must stop a Vietnamese name run even immediately after a surname/middle name. */
+const HARD_VN_NAME_BREAK = new Set([
+  'sinh', 'cccd', 'cmnd', 'cmt', 'cc', 'ccdc', 'hc', 'pp', 'dob', 'sn', 'ns', 'gt',
+  'gioitinh', 'gender', 'sex', 'sx', 'sdt', 'dt', 'tel', 'phone', 'lh', 'lienhe',
+  'mr', 'ms', 'mrs', 'mstr', 'miss', 'male', 'female', 'adt', 'chd', 'inf', 'passport',
+  'hochieu', 'doc', 'docs', 'ngay', 'thang', 'tuoi', 'di', 'bay', 've', 'giup', 'cho',
+  'dat', 'book', 'gui', 'xuat', 'bao', 'gia', 'check', 'cua', 'va', 'voi', 'cung',
+  'nha', 'nhe', 'oi', 'alo',
+]);
 const LABEL_WORD_SET = new Set([
   ...NAME_LABEL_WORDS,
   ...DOB_LABEL_WORDS,
@@ -143,7 +170,12 @@ function isStopWord(t: Token, next: Token | undefined, prev: Token | undefined):
   if (f === 'han' && next && next.kind === 'punct' && next.clean === '-') return true;
   if (f === 'ho' && next && next.clean === ':') return true;
   if (f === 'sinh') {
-    if (prev && prev.kind === 'word' && VN_MIDDLE_WORDS.has(prev.fold) && (!next || (next.fold !== 'ngay' && next.clean !== ':'))) {
+    if (
+      prev &&
+      prev.kind === 'word' &&
+      (VN_MIDDLE_WORDS.has(prev.fold) || prev.fold === 'a') &&
+      (!next || (next.fold !== 'ngay' && next.clean !== ':'))
+    ) {
       return false;
     }
     if (next && (next.fold === 'ngay' || next.kind === 'digits' || next.clean === ':')) return true;
@@ -151,7 +183,10 @@ function isStopWord(t: Token, next: Token | undefined, prev: Token | undefined):
   if (f === 'nam' && next && next.kind === 'digits' && next.clean.length === 4) return true;
   if (f === 'ten' && next && next.clean === ':') return true;
   if (f === 'khach' && next && (next.kind === 'digits' || next.clean === ':')) return true;
-  if (f === 'alo' || f === 'bay' || f === 'chuyen' || f === 'hethan' || f === 'ngaycap') return true;
+  // IMPORTANT: "Bảy"/"Bẩy" (Vietnamese given name!) folds to "bay" — NOT a flight cue/stopword!
+  // Also allow unaccented "bay" right after a Vietnamese middle name ("nguyen van bay 15/03/1995").
+  if (f === 'bay' && !/[ảẩ]/.test(t.clean.toLowerCase()) && !(prev && prev.kind === 'word' && VN_MIDDLE_WORDS.has(prev.fold))) return true;
+  if (f === 'alo' || f === 'chuyen' || f === 'hethan' || f === 'ngaycap') return true;
   if (LABEL_WORD_SET.has(f) && next && next.clean === ':') return true;
 
   // Respect Vietnamese diacritics for lowercase words that collide with real given/middle names!
@@ -192,19 +227,25 @@ function isStopWord(t: Token, next: Token | undefined, prev: Token | undefined):
   // allow "a su", "sung a phu", "giang a pao", "mua a sinh", "ho a cho", "a tu", NEVER "giup a ve", "a oi", or "a Tuan"
   if (f === 'a') {
     if (rawLower === 'ạ' || rawLower === 'à' || rawLower === 'á') return true;
-    if (!next || next.kind !== 'word' || next.fold === 'oi' || PROSE_NOISE_PHRASES.has(next.fold)) return true;
-    // Note: "a Tuấn" (lowercase "a" + capitalized non-short word) is Zalo pronoun "anh Tuấn", NOT ethnic surname "A"!
+    const isEthnicInfixCtx =
+      !!prev &&
+      prev.kind === 'word' &&
+      (ETHNIC_INFIX_SURNAMES.has(prev.fold) || (!PROSE_NOISE_PHRASES.has(prev.fold) && VN_SURNAMES.has(prev.fold)));
+    if (!next || next.kind !== 'word' || next.fold === 'oi' || (!isEthnicInfixCtx && PROSE_NOISE_PHRASES.has(next.fold))) return true;
+    if (isEthnicInfixCtx && next.fold !== 'oi' && next.fold !== 'ngay' && next.fold !== 'cccd' && next.fold !== 'cmnd') {
+      return false;
+    }
+    // Note: "a Tuấn" (lowercase "a" + capitalized non-short word or VN surname) is Zalo pronoun "anh Tuấn", NOT ethnic surname "A"!
     const nextIsShortEthnic = next.fold.length <= 3 && !VN_SURNAMES.has(next.fold);
     const isLineLead = !prev || prev.kind === 'nl' || prev.kind === 'blank_nl' || prev.kind === 'punct';
     if (isLineLead && (t.casing === 'upper' || (t.casing === 'lower' && nextIsShortEthnic && next.casing === 'lower'))) {
       return false;
     }
-    // Ethnic infix "<surname> A <given>" (including Mùa A Sinh, Hờ A Cho, Thào A Sủ, Vàng A Páo)
+    // Ethnic infix "<surname> A <given>" (including Mùa A Sinh, Hờ A Cho, Thào A Sủ, Vàng A Páo, lowercase too!)
     if (
       prev &&
       prev.kind === 'word' &&
-      !PROSE_NOISE_PHRASES.has(prev.fold) &&
-      (VN_SURNAMES.has(prev.fold) || prev.fold === 'mua' || prev.fold === 'chang' || prev.fold === 'thao' || prev.fold === 'vang' || prev.fold === 'giang' || prev.fold === 'sung' || prev.fold === 'lo')
+      (ETHNIC_INFIX_SURNAMES.has(prev.fold) || (!PROSE_NOISE_PHRASES.has(prev.fold) && VN_SURNAMES.has(prev.fold)))
     ) {
       return false;
     }
@@ -212,22 +253,49 @@ function isStopWord(t: Token, next: Token | undefined, prev: Token | undefined):
     return true;
   }
 
+  // Standalone Vietnamese ethnic prefix "k'binh" / "h'hen" (lowercase or capitalized)
+  if ((f === 'k' || f === 'h') && next && next.kind === 'punct' && (next.clean === "'" || next.clean === '’')) {
+    return false;
+  }
+
+  // Allow ethnic surnames right before infix "a" ("mua a sinh", "thao a su", "vang a pao", "chang a ...")
+  if (ETHNIC_INFIX_SURNAMES.has(f) && next && next.kind === 'word' && next.fold === 'a') {
+    return false;
+  }
+
+  // Zalo shorthand pronoun "c" / "vk" / "ck" / "e" before a VN surname or capitalized name ("c Trần Thị Lan", "vk Lê Hoa")
+  if (
+    (f === 'c' || f === 'vk' || f === 'ck') &&
+    next &&
+    next.kind === 'word' &&
+    (VN_SURNAMES.has(next.fold) || next.casing !== 'lower')
+  ) {
+    return true;
+  }
+
   // Lowercase Vietnamese shorthand "doan" ("đoàn") vs surname "Đoàn"
   if (f === 'doan') {
     if (prev && ['ds', 'gui', 've', 'di', 'cung', 'voi'].includes(prev.fold)) return true;
-    if (!next || next.kind !== 'word' || next.clean === ':' || ['cong', 'bay', 'khach', 'di', 'nay', 'nay', 'minh'].includes(next.fold)) {
+    if (!next || next.kind !== 'word' || next.clean === ':' || ['cong', 'bay', 'khach', 'di', 'nay'].includes(next.fold) || next.clean.toLowerCase() === 'mình') {
       return true;
     }
     // If followed by a Vietnamese middle name or capitalized word ("Đoàn Văn Hậu", "Đoàn Thùy Trang") -> keep surname!
     return !(VN_MIDDLE_WORDS.has(next.fold) || (next.casing !== 'lower' && !PROSE_NOISE_PHRASES.has(next.fold)));
   }
 
-  // Never drop given name "Sinh" right after a Vietnamese surname + middle name ("Nguyễn Văn Sinh")
-  if (f === 'sinh' && prev && prev.kind === 'word' && prev.fold !== 'ngay' && prev.fold !== 'so' && (!next || (next.fold !== 'ngay' && next.clean !== ':'))) {
+  // Never drop given name "Sinh" right after a Vietnamese surname + middle name ("Nguyễn Văn Sinh") or ethnic infix "A" ("Mùa A Sinh")
+  if (
+    f === 'sinh' &&
+    prev &&
+    prev.kind === 'word' &&
+    prev.fold !== 'ngay' &&
+    prev.fold !== 'so' &&
+    (!next || (next.fold !== 'ngay' && next.clean !== ':'))
+  ) {
     return false;
   }
 
-  // Never drop words that immediately follow a Vietnamese surname or middle name (fixes lowercase "nguyen van an", "tran thi hoa", "tran thi lan", "le van bao")
+  // Never drop words that immediately follow a Vietnamese surname or middle name (fixes lowercase ~36% combo bug!)
   const prevIsVnNameAnchor =
     prev &&
     prev.kind === 'word' &&
@@ -239,10 +307,24 @@ function isStopWord(t: Token, next: Token | undefined, prev: Token | undefined):
     prev.fold !== 'di' &&
     prev.fold !== 'bay' &&
     prev.fold !== 'gui' &&
-    (prev.fold === 'van' || prev.fold === 'thi' || prev.fold === 'minh' || prev.fold === 'duc' || prev.fold === 'hoang' || prev.fold === 'thanh' || prev.fold === 'ngoc' || prev.fold === 'quoc' || prev.fold === 'gia' || prev.fold === 'phuong' || prev.fold === 'bao' || prev.fold === 'nhat' || prev.fold === 'thuy' || prev.fold === 'xuan' || prev.fold === 'thu' || prev.fold === 'hong' || prev.fold === 'kim' || prev.fold === 'bich' || prev.fold === 'khanh' || prev.fold === 'tuan' || prev.fold === 'quang' || prev.fold === 'duy' || prev.fold === 'huu');
-  if (prevIsVnNameAnchor && t.kind === 'word' && !['sinh', 'cccd', 'cmnd', 'hc', 'pp', 'dob', 'sn', 'ns', 'gt', 'mr', 'ms', 'mrs', 'mstr', 'miss', 'nam', 'nu', 'male', 'female', 'passport'].includes(f)) {
-    // Allow "Nguyễn Văn An" / "Trần Thị Hoa" / "Trần Thị Lan" / "Lê Văn Bảo" / "Phạm Thị Tâm" even when lowercased!
-    if (next?.clean !== ':') return false;
+    (VN_MIDDLE_WORDS.has(prev.fold) ||
+      (VN_SURNAMES.has(prev.fold) && !['ho', 'ha', 'ma', 'la', 'ta', 'co', 'ba', 'do', 'han', 'an', 'to', 'tu', 'vi', 'ban', 'dan', 'can', 'ong'].includes(prev.fold)));
+  const isBayFlight = f === 'bay' && !/[ảẩ]/.test(rawLower) && !(prev && prev.kind === 'word' && VN_MIDDLE_WORDS.has(prev.fold));
+  const isBaoPriceVerb = f === 'bao' && (rawLower === 'báo' || next?.fold === 'gia' || next?.fold === 've');
+  const isGiaPriceWord = f === 'gia' && (rawLower === 'giá' || prev?.fold === 'bao' || prev?.fold === 'check');
+  if (
+    prevIsVnNameAnchor &&
+    t.kind === 'word' &&
+    (!HARD_VN_NAME_BREAK.has(f) ||
+      (f === 'bay' && !isBayFlight) ||
+      (f === 'bao' && !isBaoPriceVerb) ||
+      (f === 'gia' && !isGiaPriceWord))
+  ) {
+    // Do not swallow accented prose verbs/pronouns (`đặt`, `giúp`, `mình`, `giá`, `không`, `được`, `tiền`, `ngày`, `cần`, `làm`, `năm`)
+    const isAccentedProse =
+      t.hasAccent &&
+      ['đặt', 'giá', 'mình', 'tiền', 'không', 'được', 'cần', 'làm', 'năm', 'cũng', 'rồi', 'nhé', 'nhà', 'bà', 'cô', 'chị', 'vợ', 'bố', 'mẹ', 'cháu'].includes(rawLower);
+    if (!isAccentedProse && next?.clean !== ':') return false;
   }
 
   // Keep lowercase Vietnamese prose noise out unless it's clearly adjacent to a VN surname/capitalized name
@@ -393,10 +475,66 @@ export function detectNames(
     }
 
     // Build cleaned text from the exact slice
-    const sliceTokens = tokens.slice(start, end);
+    let sliceTokens = tokens.slice(start, end);
     // Drop trailing stray punctuation
     while (sliceTokens.length > 0 && sliceTokens[sliceTokens.length - 1].kind === 'punct') {
       sliceTokens.pop();
+    }
+    // Trim leading/trailing unambiguous prose words regardless of casing (fixes ALL-CAPS "DAT VE CHO NGUYEN VAN AN"!)
+    // Preserve ethnic names like "Mùa A Sinh" or "A Sủ" and surname "Đoàn" / "Hồ" / "Hà" / "Đỗ" / "Tô" / "Tạ" / "Bà" / "Mai".
+    const hasVnSurnameInside = sliceTokens.some(tk => tk.kind === 'word' && VN_SURNAMES.has(tk.fold));
+    if (!hasSlash) {
+      while (sliceTokens.length >= 2) {
+        const first = sliceTokens[0];
+        if (first.kind !== 'word') break;
+        const firstRaw = first.clean.toLowerCase();
+        const isEthnicLead =
+          (first.fold === 'a' && first.casing !== 'lower' && sliceTokens.length === 2 && sliceTokens[1].fold.length <= 3) ||
+          (sliceTokens[1]?.kind === 'punct' && (sliceTokens[1].clean === "'" || sliceTokens[1].clean === '’')) ||
+          (ETHNIC_INFIX_SURNAMES.has(first.fold) && sliceTokens[1]?.fold === 'a');
+        if (isEthnicLead) break;
+        const isMaiSurname = first.fold === 'mai' && sliceTokens[1]?.kind === 'word' && (VN_MIDDLE_WORDS.has(sliceTokens[1].fold) || sliceTokens.length >= 3);
+        if (isMaiSurname) break;
+        // Do NOT strip surname "Đỗ"/"Hồ"/"Hạ"/"Tạ" when accented
+        if ((first.fold === 'ho' && firstRaw === 'hồ') || (first.fold === 'bao' && firstRaw === 'bảo') || (first.fold === 'cho' && firstRaw === 'chợ')) break;
+        if (STRONG_EDGE_PROSE.has(first.fold) && (hasVnSurnameInside || first.fold !== 'c')) {
+          // Only strip "HO" if it's followed by a clear prose/surname word, wait: keep "HO VAN AN" / "HO THI LAN"!
+          if (first.fold === 'ho' && sliceTokens[1]?.kind === 'word' && (VN_MIDDLE_WORDS.has(sliceTokens[1].fold) || sliceTokens[1].fold === 'a')) break;
+          // Keep "MAI ANH TUAN"
+          if (first.fold === 'mai') break;
+          // Keep "ON" rarely a surname
+          sliceTokens = sliceTokens.slice(1);
+          continue;
+        }
+        break;
+      }
+      // Trim trailing unambiguous prose words (never strip after an ethnic infix "a" or single-word middle/surname)
+      while (sliceTokens.length >= 3) {
+        const last = sliceTokens[sliceTokens.length - 1];
+        const beforeLast = sliceTokens[sliceTokens.length - 2];
+        if (last.kind !== 'word') break;
+        if (beforeLast?.kind === 'word' && beforeLast.fold === 'a') break;
+        const lastRaw = last.clean.toLowerCase();
+        // Keep given names like "Bảo", "Thông", "Tin", "Đạt", "Giang", "Tú", "Châu", "Mai", "Minh", "Hải", "Chi", "Sáng", "Tâm", "Đức"
+        const keepAsGiven =
+          ['bao', 'minh', 'mai', 'sang', 'chi', 'dat', 'gio', 'ban', 'duong', 'lam', 'nam', 'nu', 'tuan', 'binh', 'lan', 'hoa', 'an', 'han', 'sinh', 'bay', 'cap', 'khanh', 'tam', 'nhi', 'linh', 'ha', 'vu', 'vo', 'chau', 'phuong', 'phuc', 'phat', 'phong', 'phu', 'son', 'tan', 'hang', 'hai', 'loan', 'loc', 'tin', 'tu', 'my', 'thao', 'nhu', 'thu', 'hong', 'kim', 'bich', 'kieu', 'lien', 'diem', 'cat', 'truc', 'khoa', 'khang', 'duy', 'huu', 'trong', 'viet', 'cong', 'tien', 'trieu', 'quang', 'trung', 'thuy', 'nhat', 'gia', 'quoc', 'thanh', 'ngoc', 'duc', 'hoang'].includes(last.fold) &&
+          !['đặt', 'báo', 'giá', 'giúp', 'mình', 'cần', 'muốn', 'đến', 'tới', 'nhé', 'nha', 'ơi', 'sau', 'trước', 'tối', 'chiều', 'gửi', 'cho', 'với', 'cùng'].includes(lastRaw);
+        if (keepAsGiven) break;
+        // Do NOT trim trailing "bay" right after a Vietnamese middle name ("nguyen van bay")
+        if (last.fold === 'bay' && beforeLast?.kind === 'word' && VN_MIDDLE_WORDS.has(beforeLast.fold)) break;
+        if (STRONG_EDGE_PROSE.has(last.fold) && !(last.fold === 'tu' && lastRaw !== 'từ')) {
+          sliceTokens = sliceTokens.slice(0, -1);
+          continue;
+        }
+        break;
+      }
+      // Reject pure calendar/enquiry phrases like "THU HAI TUAN SAU" or "BAO GIA VE"
+      const foldedWords = sliceTokens.filter(tk => tk.kind === 'word').map(tk => tk.fold);
+      const joinedF = foldedWords.join(' ');
+      if (/\b(?:thu hai|thu ba|thu tu|thu nam|thu sau|thu bay|chu nhat)\b/.test(joinedF) && /\btuan\b/.test(joinedF)) {
+        i = end;
+        continue;
+      }
     }
     if (sliceTokens.length === 0) {
       i = end;
@@ -476,7 +614,11 @@ export function detectNames(
       (sliceTokens.length >= 2 &&
         sliceTokens[1].kind === 'punct' &&
         (sliceTokens[1].clean === "'" || sliceTokens[1].clean === '’') &&
-        /^[kh]$/i.test(sliceTokens[0].clean));
+        /^[kh]$/i.test(sliceTokens[0].clean)) ||
+      (sliceTokens.length >= 3 &&
+        sliceTokens[1].kind === 'word' &&
+        sliceTokens[1].fold === 'a' &&
+        ETHNIC_INFIX_SURNAMES.has(sliceTokens[0].fold));
     if (allStop && !hasSlash && !isShortEthnicPair) {
       i = Math.max(end, i + 1);
       continue;

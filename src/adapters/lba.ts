@@ -10,7 +10,7 @@
  */
 
 import { parseCivilDate } from '../detect/dob.ts';
-import { parsePassengers } from '../parse.ts';
+import { parsePassengersCore } from '../core.ts';
 import {
   LBA_Gender,
   LBA_Identify,
@@ -31,7 +31,7 @@ export function processString(
   strInput: string,
   opts: ParseOptions = {},
 ): QuickInputPassengerInfo[] {
-  const res = parsePassengers(strInput, opts);
+  const res = parsePassengersCore(strInput, { ...opts, useCrf: false }, null);
   return res.passengers.map(p => {
     const out: QuickInputPassengerInfo = {};
     const d = p.data;

@@ -1,35 +1,43 @@
-# PassengerNER (`v0.4`)
+# PassengerNER (`v0.5`)
 
 Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100% offline, chi phí API bằng 0, chạy bằng TypeScript thuần** (tương thích hoàn toàn Hermes và cập nhật nóng RevoPush OTA) cho ứng dụng đặt vé máy bay **LBA**.
 
-- **Phiên bản & trạng thái hiện hành:** `v0.4` (commit `3cfc7bf`, nhánh `main`) — **Quyết định cổng: `STOP AT HYBRID`** (mặc định `useCrf: false`, giữ CRF lượng tử hóa `int8` `47.9 KB` ở chế độ tùy chọn `useCrf: true`).
+- **Phiên bản & trạng thái hiện hành:** `v0.5` (sau audit kép từ `claude-opus-5-6` & `gemini-4-neon`, nhánh `main`) — **Quyết định cổng: `STOP AT HYBRID`** (mặc định `useCrf: false`; đã tách entry point thuần Hybrid `src/hybrid.ts` kéo **0 KB** trọng số CRF).
 - **Tình trạng repo LBA:** Workspace này hoàn toàn độc lập; **chưa chỉnh sửa bất kỳ file nào** trong repo ứng dụng LBA.
-- **Kiểm chứng kỹ thuật tại `3cfc7bf`:** `45/45` test PASS trên cả `TZ=UTC` và `TZ=America/New_York` | `19/19` module biên dịch sạch qua `hermesc` (0 lỗi) | TS vs Python int8 CRF tag parity `99.602%` (`3,507/3,521` tokens) | Demo Expo SDK 58 export `1.8 MB` `.hbc` (0 lỗi).
+- **Kiểm chứng kỹ thuật `v0.5`:** `51/51` test PASS trên cả `TZ=UTC` và `TZ=America/New_York` (gồm test sinh tổ hợp **1,440** biến thể tên Việt) | `21/21` module biên dịch sạch qua `hermesc` (0 lỗi) | **LIVE** TS vs Python int8 CRF tag parity `99.602%` (`3,507/3,521` tokens, fixture đã track tại `test/fixtures/parity_vectors.json`) | Demo Expo SDK 58 đã gộp vào repo chính và export `1.8 MB` `.hbc` (0 lỗi).
 
 ---
 
-## Bảng số liệu chuẩn tại `3cfc7bf` (Đã bật Phantom Passenger Scoring)
+## Bảng số liệu chuẩn `v0.5` (Content-Aligned Evaluator + Phantom Penalty)
 
 > [!IMPORTANT]
-> **Cảnh báo trung thực về dữ liệu:** Toàn bộ số liệu bên dưới được đo trên tập dữ liệu **synthetic / AI-authored** (`0` tin nhắn khách hàng thật đã consent). Không diễn giải là độ chính xác production thực tế. Ngoài ra, `test_neon` và `sealed_v2` đã được soi lỗi trong quá trình sửa bug v0.4 nên không còn là tập truly held-out.
+> **Cảnh báo trung thực về dữ liệu:** Toàn bộ số liệu bên dưới được đo trên tập dữ liệu **synthetic / AI-authored** (`0` tin nhắn khách hàng thật đã consent). Không diễn giải là độ chính xác production thực tế. `test_neon` và `sealed_v2` đã được soi lỗi nên không còn là truly held-out. Từ `v0.5`, `scripts/evaluate.ts` dùng **content-aligned bipartite matching** (không lệch chỉ số do khách ảo), chấm thêm `SurGiv`, kiểm tra hallucination cả `fullName` + `documentCode`, kiểm tra giá trị `reviewFields`, và tính `Cov` = **trường accepted đúng / tổng trường gold**.
 
 ### 1. Tập Zalo đời thường giả lập — `data/realistic/test_neon.jsonl` (`100 msgs / 191 pax`)
 
-| Engine | PEM | ValPEM | DEM | Count | Coverage | FAR *(đã phạt khách ảo)* | Hall | Swaps | Ph |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `legacy` *(LBA cũ)* | `0.52%` | `0.52%` | `15.54%` | `29.00%` | `75.75%` | `81.96%` (645/787) | `9` | `104` | `137` |
-| **`hybrid`** *(mặc định)* | `70.68%` | `79.58%` | `89.19%` | `86.00%` | `93.46%` | `8.34%` (81/971) | `0` | `10` | `18` |
-| `hybrid+crf` *(47.9 KB)* | `71.73%` | `81.15%` | `89.19%` | `86.00%` | `93.46%` | `7.52%` (73/971) | `0` | `10` | `18` |
+| Engine | PEM | ValPEM | DEM | Count | Coverage *(đúng)* | FAR *(đã phạt khách ảo)* | Hall | Swaps | Ph | SurGiv |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `legacy` *(LBA cũ)* | `0.52%` | `0.52%` | `64.19%` | `29.00%` | `35.71%` | `52.86%` (416/787) | `298` | `0` | `141` | `0.0%` |
+| **`hybrid`** *(mặc định, 0 KB)* | `71.20%` | `80.63%` | `93.24%` | `87.00%` | `88.55%` | `5.06%` (49/969) | **`0`** | **`0`** | `16` | `88.5%` |
+| `hybrid+crf` *(47.9 KB)* | `71.73%` | `81.15%` | `93.24%` | `87.00%` | `88.84%` | `4.85%` (47/970) | **`0`** | **`0`** | `16` | `90.1%` |
 
 ### 2. Tập Edge-case — `data/sealed_v2.jsonl` (`300 msgs / 450 pax`)
 
-| Engine | PEM | ValPEM | DEM | Count | Coverage | FAR *(đã phạt khách ảo)* | Hall | Swaps | Ph |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `legacy` *(LBA cũ)* | `2.22%` | `2.89%` | `34.76%` | `62.67%` | `78.51%` | `57.43%` (1043/1816) | `25` | `72` | `221` |
-| **`hybrid`** *(mặc định)* | **`63.11%`** | **`83.33%`** | `84.15%` | `89.67%` | `83.35%` | **`5.65%`** (109/1928) | `0` | `2` | `41` |
-| `hybrid+crf` *(47.9 KB)* | `61.78%` | `81.78%` | `84.15%` | `89.67%` | `83.40%` | `6.17%` (119/1929) | `0` | `2` | `42` |
+| Engine | PEM | ValPEM | DEM | Count | Coverage *(đúng)* | FAR *(đã phạt khách ảo)* | Hall | Swaps | Ph | SurGiv |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `legacy` *(LBA cũ)* | `4.44%` | `5.11%` | `53.96%` | `62.67%` | `43.45%` | `44.66%` (811/1816) | `371` | `3` | `235` | `0.0%` |
+| **`hybrid`** *(mặc định, 0 KB)* | **`61.56%`** | **`82.00%`** | `86.59%` | `90.00%` | **`79.51%`** | **`4.47%`** (86/1925) | **`0`** | **`0`** | `43` | `87.8%` |
+| `hybrid+crf` *(47.9 KB)* | `60.44%` | `80.67%` | `86.59%` | `90.00%` | `79.20%` | `4.88%` (94/1926) | **`0`** | **`0`** | `44` | `86.2%` |
 
-*Độ trễ (`node scripts/bench.ts`, Node v24.12.0, Apple M2, batch 10 khách): `hybrid` `p95 = 0.27 ms` (`0.03 ms/pax`), `hybrid+crf` `p95 = 1.08 ms` (`0.11 ms/pax`).*
+### 3. Tập Sealed v1 — `data/sealed.jsonl` (`300 msgs / 419 pax`)
+
+| Engine | PEM | ValPEM | DEM | Count | Coverage *(đúng)* | FAR *(đã phạt khách ảo)* | Hall | Swaps | Ph | SurGiv |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `legacy` *(LBA cũ)* | `10.02%` | `14.08%` | `58.97%` | `73.00%` | `52.04%` | `35.14%` (616/1753) | `322` | `0` | `191` | `0.0%` |
+| **`hybrid`** *(mặc định, 0 KB)* | **`58.00%`** | **`91.17%`** | `93.92%` | `96.67%` | **`81.42%`** | **`1.28%`** (23/1802) | **`0`** | **`0`** | `7` | `94.7%` |
+| `hybrid+crf` *(47.9 KB)* | `58.00%` | `91.17%` | `93.92%` | `96.67%` | `81.42%` | `1.33%` (24/1803) | **`0`** | **`0`** | `7` | `94.7%` |
+
+*Độ trễ (`node scripts/bench.ts`, Node v24.12.0, Apple M2, batch 10 khách hợp lệ `sanity=10 pax, 10 DOBs`): `hybrid` `p95 = 0.39 ms` (`0.04 ms/pax`), `hybrid+crf` `p95 = 1.93 ms` (`0.19 ms/pax`).*
 
 ---
 
