@@ -1,3 +1,6 @@
+> [!WARNING]
+> **Tài liệu lưu trữ lịch sử (`v0.3`, pre-phantom scoring).** Số liệu trong file này được đo **trước commit `3cfc7bf`** khi `scripts/evaluate.ts` chưa cộng phạt khách ảo (`Ph`) vào `FAR`. Không trộn lẫn với số liệu `v0.4` hiện hành tại [04-experiments-benchmarks-and-error-analysis.md](../research/04-experiments-benchmarks-and-error-analysis.md).
+
 # PassengerNER v0.3 — Realistic Everyday Zalo Benchmark Results
 
 > **Important:** `train_neon.jsonl` (200 msgs) and `test_neon.jsonl` (100 msgs) were authored independently by **`gemini-4-neon`** to resemble everyday Vietnamese Zalo/Messenger/SMS/email flight-booking messages without rare edge-case torture. Zero real customer PII was used. `test_neon.jsonl` was strictly held out from code edits and CRF training.

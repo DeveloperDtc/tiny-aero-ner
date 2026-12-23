@@ -1,0 +1,26 @@
+# Tài liệu Nghiên cứu Kỹ thuật — Senior AI Researcher Track
+
+> **Phạm vi:** Bộ tài liệu này trình bày đầy đủ bài toán hình thức, kiến trúc hệ thống, đặc tả CRF lượng tử hóa int8 thuần TypeScript, phương pháp dữ liệu & chống rò rỉ (anti-leakage), thực nghiệm & phân tích lỗi, cùng nhật ký quyết định kiến trúc (ADR) của dự án **PassengerNER** tại phiên bản **`v0.4`** (commit `3cfc7bf`, nhánh `main`).
+
+> [!IMPORTANT]
+> **Cam kết trung thực về dữ liệu:** Toàn bộ 5 bộ dữ liệu hiện có trong kho đều là dữ liệu **synthetic / AI-authored** (`0` tin nhắn khách hàng thật đã consent). Mọi chỉ số `PEM`, `ValPEM`, `DEM`, `FAR` trong bộ tài liệu này phản ánh năng lực trên benchmark tổng hợp và giả lập — **không** được diễn giải là độ chính xác production trên lưu lượng thực tế.
+
+## Lộ trình đọc đề xuất
+
+1. **[01-problem-formulation-and-related-work.md](01-problem-formulation-and-related-work.md)**
+   Định nghĩa bài toán hình thức, hàm mục tiêu ưu tiên an toàn (`FAR` & zero silent swaps trước `Coverage`/`PEM`), phân tích đánh đổi giữa 4 paradigm (Rule/Regex, Linear-Chain CRF, Tiny Neural, Generative LLM/SLM), và phản biện các hướng tham khảo (BiLSTM-CRF, Distillation, Chotu-TTS, Weight-Space Programming, ExecuTorch & ONNX Runtime Mobile trong bối cảnh RN 0.88 / Hermes / RevoPush OTA).
+2. **[02-system-architecture-and-crf-spec.md](02-system-architecture-and-crf-spec.md)**
+   Sơ đồ kiến trúc đầy đủ, đặc tả 9-tag BIO, cầu nối trích xuất đặc trưng single-source-of-truth TS → Python (`sanitizeFeatVal`, FNV-1a 32-bit), định dạng nhị phân `PNER` v1 (`49,012` bytes), giải mã Viterbi + Forward-Backward có BIO mask, cơ chế fusion bảo thủ rule + CRF, và luật kiểm định nghiệp vụ hàng không LBA.
+3. **[03-datasets-methodology-and-anti-leakage.md](03-datasets-methodology-and-anti-leakage.md)**
+   Bảng kiểm kê 5 bộ dữ liệu kèm SHA-256, chính sách gán nhãn (gold policy), cấu trúc bộ sinh tổng hợp `scripts/generate.ts` (20 template families), và phân tích thẳng thắn về contamination, bias, `train_neon ×20`, mâu thuẫn `column_paste` giữa `sealed` v1 và `sealed_v2`, cùng khoảng trống 0 tin nhắn thật.
+4. **[04-experiments-benchmarks-and-error-analysis.md](04-experiments-benchmarks-and-error-analysis.md)**
+   Định nghĩa chính thức các metric (`PEM`, `ValPEM`, `DEM`, `Count`, `Coverage`, `FAR`, `Hall`, `Swaps`, `Ph`), paired cluster bootstrap (`2,000` resamples), bảng tiến hóa v0.1 → v0.4 (tách bạch pre/post phantom scoring), kết quả chuẩn `3cfc7bf`, benchmark độ trễ, ablation `mua/chang/nay`, và danh sách đầy đủ các mục P0/P1 đã sửa cùng nợ kỹ thuật P1–P2 còn tồn đọng sau Opus 5.6 review.
+5. **[05-decision-log-and-escalation-criteria.md](05-decision-log-and-escalation-criteria.md)**
+   5 bản ghi quyết định kiến trúc (ADR-001 → ADR-005), tiêu chí tiền đăng ký (pre-registered gates) để bật CRF mặc định / leo thang lên Tiny Neural offline (`CharCNN-BiGRU-CRF` / `Dilated-CNN`) / đóng gói C++ JSI Nitro, lộ trình nghiên cứu tiếp theo, và danh mục tài liệu tham khảo.
+
+## Liên kết nhanh
+
+- Cổng chính dự án: [README.md](../../README.md)
+- Tài liệu cho lập trình viên ứng dụng: [docs/dev-guide/README.md](../dev-guide/README.md)
+- Ghi chú lỗi phía ứng dụng LBA cần sửa trước khi tích hợp: [docs/app-integration-notes.md](../app-integration-notes.md)
+- Báo cáo snapshot lịch sử (pre-phantom scoring): [docs/archive/README.md](../archive/README.md)

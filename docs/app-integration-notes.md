@@ -1,5 +1,7 @@
 # LBA App Integration Notes (Do Not Edit App Repo Until Approved)
 
+> **Xem thêm:** Hướng dẫn gọi API đầy đủ và ví dụ tích hợp bằng tiếng Việt tại [docs/dev-guide/03-api-and-integration-guide.md](dev-guide/03-api-and-integration-guide.md) và các quyết định kiến trúc tại [docs/research/05-decision-log-and-escalation-criteria.md](research/05-decision-log-and-escalation-criteria.md).
+
 During Round 1 & Round 2 research, `claude-opus-5-6` and `gemini-4-neon` verified several app-side issues **outside** `utils.ts` that must be addressed when integrating PassengerNER into `/Users/datacom/Desktop/datacom/LBA/Code/App`:
 
 1. **Premature accent/case stripping (`quick-input-passenger-info.tsx:55`):**
@@ -36,3 +38,8 @@ During Round 1 & Round 2 research, `claude-opus-5-6` and `gemini-4-neon` verifie
    - `ADT`: `[flightDate - 108y, flightDate - 12y]`
    - `CHD`: `[flightDate - 12y + 1d, flightDate - 2y]`
    - `INF`: `[flightDate - 2y + 1d, today - 7d]` (upper bound is relative to `today`, **not** `flightDate`).
+
+10. **Always pass explicit `flightDate` from booking context (`src/parse.ts:165`):**
+    - When `opts.flightDate` is omitted, `parsePassengers()` falls back to `today`.
+    - For a passenger turning 2 or 12 between `today` and the actual departure date, omitting `flightDate` can silently assign `INF`/`CHD` instead of `CHD`/`ADT`.
+    - **Fix:** Always pass the selected itinerary's departure date (`YYYY-MM-DD`) in `parsePassengers(raw, { flightDate })`.

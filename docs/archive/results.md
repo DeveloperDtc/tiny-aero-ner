@@ -1,3 +1,6 @@
+> [!WARNING]
+> **Tài liệu lưu trữ lịch sử (`v0.1.0`, pre-phantom scoring).** Số liệu trong file này được đo **trước commit `3cfc7bf`** khi `scripts/evaluate.ts` chưa cộng phạt khách ảo (`Ph`) vào `FAR`. Không trộn lẫn với số liệu `v0.4` hiện hành tại [04-experiments-benchmarks-and-error-analysis.md](../research/04-experiments-benchmarks-and-error-analysis.md).
+
 # PassengerNER — Benchmark Results (Frozen v0.1.0)
 
 > **Important:** All scores below are **synthetic / agent-authored benchmarks**, NOT production accuracy on real consented customer pastes. No source files were tuned after opening `data/sealed.jsonl`.
@@ -79,4 +82,4 @@ Device latency on low-end Android Hermes release builds remains unverified until
    - Supply **200–500 anonymized real agent pastes** (highest-ROI step identified by both architects).
    - Add a **dedicated deterministic GDS / Excel parser** and strengthen `segment.ts` (consider DP segmenter fallback since `column_paste` & `gds_excel` dragged overall PEM down).
    - Expand training data for `typo_partial`, `foreign_name`, and `zalo_prose` **without** touching `sealed.jsonl`; validate v0.2 on a fresh `sealed_v2.jsonl`.
-   - Fix the 6 app-side integration bugs documented in [`docs/app-integration-notes.md`](docs/app-integration-notes.md).
+   - Fix the 6 app-side integration bugs documented in [`docs/app-integration-notes.md`](../app-integration-notes.md).

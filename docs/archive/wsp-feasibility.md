@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Tài liệu lưu trữ lịch sử (Round 2 Memo).** Các phân tích và kết luận trong ghi chú này đã được chuẩn hóa và mở rộng tại [01-problem-formulation-and-related-work.md](../research/01-problem-formulation-and-related-work.md) và [05-decision-log-and-escalation-criteria.md](../research/05-decision-log-and-escalation-criteria.md).
+
 # Weight-Space Programming & Tiny Model Feasibility Memo
 
 **Consensus verdict (`claude-opus-5-6` & `gemini-4-neon`, Round 2):** **Do NOT use Weight-Space Programming (WSP), activation steering, ONNX Runtime Mobile, or Tiny Transformers for offline production PassengerNER.**

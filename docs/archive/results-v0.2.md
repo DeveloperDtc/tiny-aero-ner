@@ -1,3 +1,6 @@
+> [!WARNING]
+> **Tài liệu lưu trữ lịch sử (`v0.2`, pre-phantom scoring).** Số liệu trong file này được đo **trước commit `3cfc7bf`** khi `scripts/evaluate.ts` chưa cộng phạt khách ảo (`Ph`) vào `FAR`. Không trộn lẫn với số liệu `v0.4` hiện hành tại [04-experiments-benchmarks-and-error-analysis.md](../research/04-experiments-benchmarks-and-error-analysis.md).
+
 # PassengerNER v0.2 — Benchmark Results (Frozen)
 
 > **Important:** All scores are **synthetic / agent-authored benchmarks**, NOT production accuracy on real consented customer pastes. Neither `data/sealed.jsonl` nor `data/sealed_v2.jsonl` was opened or tuned against during v0.2 development.
