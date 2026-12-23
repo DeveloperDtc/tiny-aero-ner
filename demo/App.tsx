@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -12,9 +12,8 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { processString as legacyProcessString } from '../baseline/legacy-runner.ts';
-import { parsePassengers } from '../src/parse.ts';
-import { parsePassengersNeural } from '../src/neural/decode.ts';
-import { NEURAL_MODEL_META } from '../src/neural/weights.generated.ts';
+import { parsePassengers as parsePassengersHybrid } from '../src/hybrid.ts';
+import type { ParseResult } from '../src/types.ts';
 import { AiInfoTab } from './src/components/AiInfoTab.tsx';
 import { CompareView } from './src/components/CompareView.tsx';
 import { PassengerCard } from './src/components/PassengerCard.tsx';
@@ -23,6 +22,19 @@ import { DEFAULT_FLIGHT_DATE, DEFAULT_TODAY, DEMO_PRESETS } from './src/presets.
 
 type MainTab = 'demo' | 'info';
 type EngineMode = 'compare' | 'neural' | 'hybrid' | 'legacy';
+
+// Lazy-load the 133 KB INT8 neural runtime ONLY when the user selects `neural` or `compare`.
+let lazyNeuralMod: typeof import('../src/neural/decode.ts') | null = null;
+function runNeuralLazy(text: string): ParseResult {
+  if (!lazyNeuralMod) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    lazyNeuralMod = require('../src/neural/decode.ts') as typeof import('../src/neural/decode.ts');
+  }
+  return lazyNeuralMod.parsePassengersNeural(text, {
+    flightDate: DEFAULT_FLIGHT_DATE,
+    today: DEFAULT_TODAY,
+  });
+}
 
 function foldLegacyInput(raw: string): string {
   return raw
@@ -45,6 +57,12 @@ function DemoScreen() {
   const [mode, setMode] = useState<EngineMode>('hybrid');
   const [selectedPresetId, setSelectedPresetId] = useState<string>(DEMO_PRESETS[1].id);
   const [text, setText] = useState<string>(DEMO_PRESETS[1].text);
+  const [debouncedText, setDebouncedText] = useState<string>(DEMO_PRESETS[1].text);
+
+  useEffect(() => {
+    const id = setTimeout(() => setDebouncedText(text), 150);
+    return () => clearTimeout(id);
+  }, [text]);
 
   const activeLegacy = useMemo(() => {
     if (mode !== 'legacy' && mode !== 'compare') return null;
@@ -56,16 +74,19 @@ function DemoScreen() {
   const activeHybrid = useMemo(() => {
     if (mode !== 'hybrid' && mode !== 'compare') return null;
     const t1 = nowMs();
-    const res = parsePassengers(text, { flightDate: DEFAULT_FLIGHT_DATE, today: DEFAULT_TODAY, useCrf: false });
+    const res = parsePassengersHybrid(text, { flightDate: DEFAULT_FLIGHT_DATE, today: DEFAULT_TODAY });
     return { res, ms: Math.max(0.01, nowMs() - t1) };
   }, [text, mode]);
 
   const activeNeural = useMemo(() => {
     if (mode !== 'neural' && mode !== 'compare') return null;
     const t2 = nowMs();
-    const res = parsePassengersNeural(text, { flightDate: DEFAULT_FLIGHT_DATE, today: DEFAULT_TODAY });
-    return { res, ms: Math.max(0.01, nowMs() - t2) };
-  }, [text, mode]);
+    const res = runNeuralLazy(debouncedText);
+    const ms = Math.max(0.01, nowMs() - t2);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const meta = (require('../src/neural/weights.generated.ts') as typeof import('../src/neural/weights.generated.ts')).NEURAL_MODEL_META;
+    return { res, ms, rawBytes: meta.rawBytes };
+  }, [debouncedText, mode]);
 
   const activeV2 = mode === 'hybrid' ? activeHybrid : activeNeural;
 
@@ -81,7 +102,7 @@ function DemoScreen() {
           <View>
             <Text style={styles.appTitle}>PassengerNER Demo</Text>
             <Text style={styles.appSubtitle}>
-              Offline · 0 KB native · Neural {(NEURAL_MODEL_META.rawBytes / 1024).toFixed(0)} KB INT8
+              Offline · 0 KB native · Neural ~133 KB INT8 (lazy)
             </Text>
           </View>
           <View style={styles.topTabs}>
@@ -204,7 +225,7 @@ function DemoScreen() {
                 <CompareView
                   legacy={activeLegacy}
                   hybrid={activeHybrid}
-                  crf={activeNeural}
+                  neural={activeNeural}
                 />
               ) : mode === 'legacy' && activeLegacy ? (
                 <View style={styles.resultsWrap}>

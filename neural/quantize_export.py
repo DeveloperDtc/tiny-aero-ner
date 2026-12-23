@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from char_factors import NEURAL_BIO_LABELS, compute_pair_features
 from dataset import NeuralNerDataset, collate_ner
 from model import HierPassengerNER
 from torch.utils.data import DataLoader
@@ -134,17 +135,113 @@ def main() -> None:
             p_fp = model.crf.decode(em_fp, batch["mask"])
             p_q = q_model.crf.decode(em_q, batch["mask"])
             for b, item in enumerate(batch["meta_items"]):
-                for i in range(len(p_fp[b])):
+                t_len = len(p_fp[b])
+                for i in range(t_len):
                     fp_tok += 1
                     q_tok += 1
                     if p_fp[b][i] == p_q[b][i]:
                         match += 1
                 if len(parity_rows) < 60:
+                    hb = h_q[b, :t_len]
+                    # Compute exact BIO-masked forward-backward marginals for Head 1
+                    trans_m, starts_m = q_model.crf._masked_trans()
+                    end_m = q_model.crf.end_transitions
+                    em_b = em_q[b, :t_len]
+                    C = em_b.shape[1]
+                    alpha = torch.empty((t_len, C), dtype=em_b.dtype)
+                    beta = torch.empty((t_len, C), dtype=em_b.dtype)
+                    alpha[0] = starts_m + em_b[0]
+                    for t in range(1, t_len):
+                        alpha[t] = torch.logsumexp(alpha[t - 1].unsqueeze(1) + trans_m, dim=0) + em_b[t]
+                    log_z = torch.logsumexp(alpha[t_len - 1] + end_m, dim=0)
+                    beta[t_len - 1] = end_m
+                    for t in range(t_len - 2, -1, -1):
+                        beta[t] = torch.logsumexp(trans_m + em_b[t + 1].unsqueeze(0) + beta[t + 1].unsqueeze(0), dim=1)
+                    q_marg = [
+                        round(float(torch.clamp(torch.exp(alpha[t, p_q[b][t]] + beta[t, p_q[b][t]] - log_z), 0.0, 1.0).item()), 6)
+                        for t in range(t_len)
+                    ]
+
+                    # Extract predicted spans (matching TS runNeuralModel)
+                    pred_spans = []
+                    si = 0
+                    while si < t_len:
+                        lbl = NEURAL_BIO_LABELS[p_q[b][si]]
+                        if lbl.startswith("B-"):
+                            kind = lbl[2:]
+                            sj = si + 1
+                            while sj < t_len and NEURAL_BIO_LABELS[p_q[b][sj]] == f"I-{kind}":
+                                sj += 1
+                            pred_spans.append((kind, si, sj))
+                            si = sj
+                        else:
+                            si += 1
+
+                    # Head 2: predicted TITLE attrs
+                    t_spans = [s for s in pred_spans if s[0] == "TITLE"]
+                    q_title_attrs = []
+                    for _, s0, s1 in t_spans:
+                        pooled = hb[s0:s1].mean(dim=0)
+                        gp = torch.softmax(q_model.title_gender_head(pooled), dim=-1)
+                        tp = torch.softmax(q_model.title_type_head(pooled), dim=-1)
+                        g_id = int(gp.argmax().item())
+                        t_id = int(tp.argmax().item())
+                        q_title_attrs.append({
+                            "gender": g_id,
+                            "genderConf": round(float(gp[g_id].item()), 6),
+                            "type": t_id,
+                            "typeConf": round(float(tp[t_id].item()), 6),
+                        })
+
+                    # Head 3: predicted Biaffine links
+                    n_spans = [s for s in pred_spans if s[0] == "NAME"]
+                    a_spans = [s for s in pred_spans if s[0] in ("TITLE", "DOB", "DOC")]
+                    raw_toks = item["raw"]["tokens"]
+                    if n_spans:
+                        n_reps = torch.stack([q_model._span_repr(hb, s0, s1) for _, s0, s1 in n_spans], dim=0)
+                        n_proj = torch.nn.functional.gelu(q_model.name_mlp(n_reps))
+                        all_names = torch.cat([n_proj, q_model.none_vec.unsqueeze(0)], dim=0)
+                    else:
+                        all_names = q_model.none_vec.unsqueeze(0)
+                    num_n = len(n_spans)
+                    ord_c = {0: 0, 1: 0, 2: 0}
+                    q_links = []
+                    for kind, s0, s1 in a_spans:
+                        ak = 0 if kind == "TITLE" else 1 if kind == "DOB" else 2
+                        a_ord = ord_c[ak]
+                        ord_c[ak] += 1
+                        a_rep = q_model._span_repr(hb, s0, s1)
+                        a_proj = torch.nn.functional.gelu(q_model.attr_mlp(a_rep))
+                        sc = torch.matmul(torch.matmul(a_proj, q_model.biaffine_U), all_names.transpose(0, 1))
+                        if num_n > 0:
+                            at = raw_toks[s0]
+                            pfs = []
+                            for ni, (_, ns0, ns1) in enumerate(n_spans):
+                                nt = raw_toks[ns0]
+                                lo, hi = min(s0, ns0), max(s0, ns0)
+                                has_bl = any(raw_toks[k]["kind"] == "blank_nl" for k in range(lo, hi))
+                                pfs.append(compute_pair_features(
+                                    at["lineIdx"], s0, at["tabColIdx"], a_ord, ak,
+                                    nt["lineIdx"], ns0, nt["tabColIdx"], ni, has_bl,
+                                ))
+                            sc = sc.clone()
+                            sc[:num_n] = sc[:num_n] + q_model.pair_w(torch.tensor(pfs, dtype=torch.float32)).squeeze(-1)
+                        probs = torch.softmax(sc, dim=-1)
+                        best = int(probs.argmax().item())
+                        q_links.append({
+                            "attrKind": ak,
+                            "targetNameIdx": best if best < num_n else -1,
+                            "conf": round(float(probs[best].item()), 6),
+                        })
+
                     parity_rows.append(
                         {
                             "id": item["id"],
                             "text": item["raw"]["text"],
                             "qBio": p_q[b],
+                            "qMarginals": q_marg,
+                            "qTitleAttrs": q_title_attrs,
+                            "qLinks": q_links,
                         }
                     )
     print(f"FP32 vs INT8 BIO agreement: {match/fp_tok*100:.3f}% ({match}/{fp_tok})")

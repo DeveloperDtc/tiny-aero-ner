@@ -40,78 +40,163 @@ export function parseNeuralNameSpan(rawSpan: string): {
   return { fullName, surname, givenName, reasons };
 }
 
-export function parseNeuralDateSpan(rawSpan: string, todayIso: string): {
+export interface ParsedNeuralDate {
   iso?: string;
+  /** True when the span looked like a clock time, DOI/EXP, or garbage (should not evict a real DOB). */
+  notDob?: boolean;
   reasons: ReasonCode[];
-} {
+}
+
+export function parseNeuralDateSpan(
+  rawSpan: string,
+  todayIso: string,
+  opts?: { hasNonDobCue?: boolean },
+): ParsedNeuralDate {
   const s = rawSpan.trim();
+  if (!s) return { notDob: true, reasons: [] };
+
+  // Hard guard: never accept clock times (`14:05`, `[14:05]`, `21h15`) as DOB!
+  if (/^\[?\d{1,2}[:hH]\d{2}\]?$/.test(s)) {
+    return { notDob: true, reasons: [] };
+  }
+  // If explicitly cued as issue/expiry date (`Ngày cấp`, `DOI`, `EXP`, `HSD`, `Hết hạn`)
+  if (opts?.hasNonDobCue) {
+    return { notDob: true, reasons: ['DOC_EXPIRED_OR_EXPIRY_CUE'] };
+  }
+
   const refYear = Number(todayIso.slice(0, 4)) || 2026;
   const reasons: ReasonCode[] = [];
 
+  // Detect OCR corruption (`O` / `o` for `0`, doubled slashes `//` or `--`) — flag `LOW_CONFIDENCE`!
+  let work = s;
+  let ocrRepaired = false;
+  if (/\/\s*\/|-\s*-|\.\s*\./.test(work)) {
+    work = work.replace(/\/\s*\//g, '/').replace(/-\s*-/g, '-').replace(/\.\s*\./g, '.');
+    ocrRepaired = true;
+  }
+  if (/[Oo](?=\d)|(?<=\d)[Oo]/.test(work)) {
+    work = work.replace(/[Oo]/g, '0');
+    ocrRepaired = true;
+  }
+  if (ocrRepaired) reasons.push('LOW_CONFIDENCE');
+
+  const finalize = (y: number, m: number, d: number, twoDigit: boolean): ParsedNeuralDate => {
+    if (!isValidCivilDate(y, m, d)) {
+      return { reasons: ['INVALID_DOB'] };
+    }
+    const iso = formatCivilDate(y, m, d);
+    // Reject future dates (`iso > todayIso`) — NEVER fold expiry dates like `15MAR30` to `1930-03-15`!
+    if (iso > todayIso) {
+      return { notDob: true, reasons: ['DOB_OUT_OF_RANGE'] };
+    }
+    if (twoDigit) reasons.push('TWO_DIGIT_YEAR');
+    return { iso, reasons };
+  };
+
   // Vietnamese prose: "15 tháng 3 năm 1995"
-  const mVn = s.toLowerCase().match(/(\d{1,2})\s*th[aá]ng\s*(\d{1,2})\s*n[aă]m\s*(\d{4})/i);
+  const mVn = work.match(/^(\d{1,2})\s*th[aá]ng\s*(\d{1,2})\s*n[aă]m\s*(\d{4})$/i);
   if (mVn) {
-    const d = Number(mVn[1]), m = Number(mVn[2]), y = Number(mVn[3]);
-    return isValidCivilDate(y, m, d) ? { iso: formatCivilDate(y, m, d), reasons } : { reasons: ['INVALID_DOB'] };
+    return finalize(Number(mVn[3]), Number(mVn[2]), Number(mVn[1]), false);
   }
 
-  // GDS alphanumeric: "15MAR1995" / "15MAR95"
-  const mGds = s.toUpperCase().match(/(\d{1,2})\s*([A-Z]{3,9})\s*(\d{2,4})/);
+  // GDS alphanumeric: "15MAR1995" / "15MAR95" / "15MAR30"
+  const mGds = work.toUpperCase().match(/^(\d{1,2})\s*([A-Z]{3,9})\s*(\d{2,4})$/);
   if (mGds && MONTH_MAP[mGds[2].toLowerCase()]) {
-    const d = Number(mGds[1]), m = MONTH_MAP[mGds[2].toLowerCase()];
+    const d = Number(mGds[1]);
+    const m = MONTH_MAP[mGds[2].toLowerCase()];
     let y = Number(mGds[3]);
-    if (mGds[3].length === 2) {
+    const twoDigit = mGds[3].length === 2;
+    if (twoDigit) {
       const cent = Math.floor(refYear / 100) * 100;
-      y = cent + y > refYear ? cent - 100 + y : cent + y;
-      reasons.push('TWO_DIGIT_YEAR');
+      const cand2000 = cent + y;
+      // Years 1..15 in the future (`2027..2041`) are almost always passport expiry (`15MAR30`), NOT 1930 DOB!
+      if (cand2000 > refYear && cand2000 <= refYear + 15) {
+        return { notDob: true, reasons: ['DOC_EXPIRED_OR_EXPIRY_CUE'] };
+      }
+      y = cand2000 > refYear ? cent - 100 + y : cand2000;
     }
-    return isValidCivilDate(y, m, d) ? { iso: formatCivilDate(y, m, d), reasons } : { reasons: ['INVALID_DOB'] };
+    return finalize(y, m, d, twoDigit);
   }
 
-  // Numeric separated: YYYY-MM-DD / DD/MM/YYYY / DD-MM-YY / DD.MM.YYYY
-  const mSep = s.match(/(\d{1,4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{2,4})/);
+  // Numeric separated (anchored): YYYY-MM-DD / DD/MM/YYYY / DD-MM-YY / DD.MM.YYYY
+  const mSep = work.match(/^(\d{1,4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{2,4})$/);
   if (mSep) {
-    let a = Number(mSep[1]), b = Number(mSep[2]), c = Number(mSep[3]);
+    let a = Number(mSep[1]);
+    let b = Number(mSep[2]);
+    let c = Number(mSep[3]);
     if (mSep[1].length === 4) {
-      return isValidCivilDate(a, b, c) ? { iso: formatCivilDate(a, b, c), reasons } : { reasons: ['INVALID_DOB'] };
+      return finalize(a, b, c, false);
     }
-    if (mSep[3].length === 2) {
+    const twoDigit = mSep[3].length === 2;
+    if (twoDigit) {
       const cent = Math.floor(refYear / 100) * 100;
-      c = cent + c > refYear ? cent - 100 + c : cent + c;
-      reasons.push('TWO_DIGIT_YEAR');
+      const cand2000 = cent + c;
+      if (cand2000 > refYear && cand2000 <= refYear + 15) {
+        return { notDob: true, reasons: ['DOC_EXPIRED_OR_EXPIRY_CUE'] };
+      }
+      c = cand2000 > refYear ? cent - 100 + c : cand2000;
     }
     if (a <= 12 && b > 12 && b <= 31) {
       const tmp = a; a = b; b = tmp;
       reasons.push('AMBIGUOUS_DATE_ORDER');
     }
-    return isValidCivilDate(c, b, a) ? { iso: formatCivilDate(c, b, a), reasons } : { reasons: ['INVALID_DOB'] };
+    return finalize(c, b, a, twoDigit);
   }
 
-  // Compact 8 digits DDMMYYYY
-  const m8 = s.replace(/\D/g, '').match(/^(\d{2})(\d{2})(\d{4})$/);
-  if (m8) {
-    const d = Number(m8[1]), m = Number(m8[2]), y = Number(m8[3]);
-    if (isValidCivilDate(y, m, d)) return { iso: formatCivilDate(y, m, d), reasons };
+  // Compact 8 digits DDMMYYYY (strictly anchored — no digit stripping from arbitrary junk!)
+  if (/^\d{8}$/.test(work)) {
+    const d = Number(work.slice(0, 2));
+    const m = Number(work.slice(2, 4));
+    const y = Number(work.slice(4, 8));
+    return finalize(y, m, d, false);
   }
 
   return { reasons: ['INVALID_DOB'] };
 }
 
-export function parseNeuralDocSpan(rawSpan: string): {
+export interface ParsedNeuralDoc {
   docType?: DocTypeCode;
   docCode?: string;
   alternatives?: string[];
   cccdGender?: GenderCode;
   cccdBirthYear?: number;
   reasons: ReasonCode[];
-} {
-  const cleaned = rawSpan.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+export function parseNeuralDocSpan(
+  rawSpan: string,
+  hasPassportCue = false,
+  hasCmndCue = false,
+): ParsedNeuralDoc {
+  let cleaned = rawSpan.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!cleaned) return { reasons: [] };
+
+  // Strip glued document labels (`CCCD001095123456`, `CMND012345678`, `HC1234567`, `PP1234567`)
+  let gluedPassportCue = false;
+  let gluedCmndCue = false;
+  if (/^CCCD\d{9,12}$/.test(cleaned)) {
+    cleaned = cleaned.slice(4);
+  } else if (/^CMND\d{9,12}$/.test(cleaned)) {
+    cleaned = cleaned.slice(4);
+    gluedCmndCue = true;
+  } else if (/^(?:HC|PP)[A-Z0-9]{6,12}$/.test(cleaned)) {
+    cleaned = cleaned.slice(2);
+    gluedPassportCue = true;
+  }
+
+  const passportCued = hasPassportCue || gluedPassportCue;
+  const cmndCued = hasCmndCue || gluedCmndCue;
 
   // Hard safety guard: never treat VN mobile / landline as document
   if (/^(?:0[35789]\d{8}|84[35789]\d{8}|02\d{9})$/.test(cleaned)) {
     return { reasons: ['PHONE_REJECTED_AS_DOC'] };
   }
+  // Reject 4-digit flight numbers (`VN210`, `VJ123`)
+  if (/^(?:VN|VJ|QH|VU|BL)\d{3,4}$/.test(cleaned)) {
+    return { reasons: ['FLIGHT_NO_REJECTED'] };
+  }
+
+  // Standard 12-digit Vietnamese CCCD
   if (/^\d{12}$/.test(cleaned)) {
     const provOk = isValidVnProvinceCode(cleaned.slice(0, 3));
     const cd = Number(cleaned[3]);
@@ -128,9 +213,13 @@ export function parseNeuralDocSpan(rawSpan: string): {
     }
     return { docType: 'CCCD', docCode: cleaned, reasons };
   }
+
+  // 9-digit CMND
   if (/^\d{9}$/.test(cleaned)) {
-    return { docType: 'CCCD', docCode: cleaned, reasons: ['CMND_UNCUED_REVIEW'] };
+    return { docType: 'CCCD', docCode: cleaned, reasons: cmndCued ? [] : ['CMND_UNCUED_REVIEW'] };
   }
+
+  // 10-11 digit CCCD missing leading zero(s)
   if (/^\d{10,11}$/.test(cleaned)) {
     return {
       docType: 'CCCD',
@@ -139,7 +228,12 @@ export function parseNeuralDocSpan(rawSpan: string): {
       reasons: ['CCCD_LEADING_ZERO_LOST'],
     };
   }
-  if (/^P\d{7,9}$/.test(cleaned) || /^P[A-Z]\d{7}$/.test(cleaned)) {
+
+  // `P`-prefixed passport (`P8821049`, `P1234567`, `PA1234567`, `PE00112233`): keep `P` intact when cued!
+  if (/^P\d{7,9}$/.test(cleaned) || /^P[A-Z]\d{7,8}$/.test(cleaned)) {
+    if (passportCued) {
+      return { docType: 'PASSPORT', docCode: cleaned, reasons: [] };
+    }
     return {
       docType: 'PASSPORT',
       docCode: cleaned.slice(1),
@@ -147,8 +241,28 @@ export function parseNeuralDocSpan(rawSpan: string): {
       reasons: ['BARE_P_PASSPORT_AMBIGUOUS'],
     };
   }
+
+  // Extended P-prefixed ID/passport (`P321123321111` — LBA legacy example)
+  if (/^P\d{10,12}$/.test(cleaned)) {
+    return {
+      docType: 'PASSPORT',
+      docCode: cleaned,
+      reasons: passportCued ? [] : ['LOW_CONFIDENCE'],
+    };
+  }
+
+  // Standard 1-2 letter + 6-9 digit passport (`C1234567`, `E01234567`, `AB1234567`)
   if (/^[A-Z]{1,2}\d{6,9}$/.test(cleaned)) {
     return { docType: 'PASSPORT', docCode: cleaned, reasons: [] };
   }
+
+  // Foreign mixed alphanumeric passports — MUST start with a letter so VND amounts like `2500000D` are NEVER accepted!
+  if (/^[A-Z][A-Z0-9]{6,9}$/.test(cleaned)) {
+    const digits = (cleaned.match(/\d/g) ?? []).length;
+    if (digits >= 4) {
+      return { docType: 'PASSPORT', docCode: cleaned, reasons: [] };
+    }
+  }
+
   return { reasons: [] };
 }

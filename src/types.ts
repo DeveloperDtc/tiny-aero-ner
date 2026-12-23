@@ -126,7 +126,7 @@ export interface ParseResult {
   readonly passengers: readonly PassengerResult[];
   readonly unassigned: readonly UnassignedSpan[];
   readonly warnings: readonly ReasonCode[];
-  readonly engine: 'hybrid' | 'hybrid+crf';
+  readonly engine: 'hybrid' | 'hybrid+crf' | 'neural';
 }
 
 export interface ParseOptions {

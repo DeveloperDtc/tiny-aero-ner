@@ -57,6 +57,18 @@ export function inferPaxTypeFromDob(
   return 'OUT_OF_RANGE';
 }
 
+/** True when DOB sits within ±1 year of the 2y or 12y boundary and caller omitted `flightDate`. */
+export function isFlightDateBoundaryRisk(dobIso: string, todayIso: string): boolean {
+  const dobMs = toUtcMs(dobIso);
+  const tod = parseCivilDate(todayIso);
+  if (dobMs === null || !tod) return false;
+  const b2Lo = addYearsUtc(tod, -3);
+  const b2Hi = addYearsUtc(tod, -1);
+  const b12Lo = addYearsUtc(tod, -13);
+  const b12Hi = addYearsUtc(tod, -11);
+  return (dobMs >= b2Lo && dobMs <= b2Hi) || (dobMs >= b12Lo && dobMs <= b12Hi);
+}
+
 function missingField<T>(): FieldResult<T> {
   return { status: 'missing', reasons: [] };
 }
@@ -258,20 +270,10 @@ export function validateAndBuildPassenger(
   // Finalize Passenger Type (priority: DOB+flightDate age bound > explicit title)
   const ageType = resolvedDob ? inferPaxTypeFromDob(resolvedDob, flightDateIso, todayIso) : null;
   // If caller omitted `flightDate`, warn when DOB sits within 1 year of the 2y or 12y age boundary!
-  let missingFlightDateBoundaryRisk = false;
-  if (flightDateDefaulted && resolvedDob && ageType && ageType !== 'OUT_OF_RANGE') {
-    const dobMs = toUtcMs(resolvedDob);
-    const tod = parseCivilDate(todayIso);
-    if (dobMs !== null && tod) {
-      const b2Lo = addYearsUtc(tod, -3);
-      const b2Hi = addYearsUtc(tod, -1);
-      const b12Lo = addYearsUtc(tod, -13);
-      const b12Hi = addYearsUtc(tod, -11);
-      if ((dobMs >= b2Lo && dobMs <= b2Hi) || (dobMs >= b12Lo && dobMs <= b12Hi)) {
-        missingFlightDateBoundaryRisk = true;
-      }
-    }
-  }
+  const missingFlightDateBoundaryRisk =
+    flightDateDefaulted && resolvedDob && ageType && ageType !== 'OUT_OF_RANGE'
+      ? isFlightDateBoundaryRisk(resolvedDob, todayIso)
+      : false;
   if (ageType === 'OUT_OF_RANGE') {
     if (fields.birthday.status === 'accepted') {
       fields.birthday = makeField(

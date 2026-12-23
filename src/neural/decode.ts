@@ -1,10 +1,14 @@
 /**
  * Track B AI-First Entry Point (`parsePassengersNeural`).
  * Zero surname/stopword/title dictionaries, zero `name.ts`/`title.ts`/`table.ts` rules!
- * Runs `HierSepCNN_CRF` (pure-TS INT8 unpacked once) + deterministic date/CCCD/age validators.
+ * Runs deterministic GDS wire-protocol parser (`tryParseGds`) -> `HierSepCNN_CRF`
+ * (pure-TS INT8 unpacked once, safe blank-line chunking) -> 1-to-1 bipartite Biaffine
+ * assignment (validate-BEFORE-link!) -> deterministic calendar/CCCD/age validators.
  */
 
+import { tryParseGds } from '../parsers/gds.ts';
 import { tokenize } from '../tokenize.ts';
+import type { Token } from '../tokenize.ts';
 import type {
   DocTypeCode,
   FieldResult,
@@ -19,9 +23,9 @@ import type {
   Span,
   UnassignedSpan,
 } from '../types.ts';
-import { inferPaxTypeFromDob } from '../validate.ts';
+import { inferPaxTypeFromDob, isFlightDateBoundaryRisk } from '../validate.ts';
 import { loadNeuralModel, runNeuralModel } from './model.ts';
-import type { LoadedNeuralModel } from './model.ts';
+import type { LoadedNeuralModel, NeuralSpan } from './model.ts';
 import { parseNeuralDateSpan, parseNeuralDocSpan, parseNeuralNameSpan } from './parse-fields.ts';
 import { TITLE_GENDER_LABELS, TITLE_TYPE_LABELS } from './types.ts';
 import { NEURAL_WEIGHTS_BASE64 } from './weights.generated.ts';
@@ -35,6 +39,7 @@ function getNeuralModel(): LoadedNeuralModel {
 const TAU_BIO_ACCEPT = 0.72;
 const TAU_TITLE_ATTR = 0.80; // Consensus safety clamp: never hallucinate gender for Bé/INF
 const TAU_LINK_ACCEPT = 0.60;
+const MAX_CHUNK_TOKENS = 256; // Matches `dataset.py` training window; keeps worst-case runtime linear!
 
 function missingField<T>(): FieldResult<T> {
   return { status: 'missing', reasons: [] };
@@ -45,22 +50,199 @@ function getDefaultTodayIso(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {}): ParseResult {
-  const todayIso = opts.today ?? getDefaultTodayIso();
-  const flightDateIso = opts.flightDate ?? todayIso;
-  if (!rawInput || !rawInput.trim()) {
-    return { passengers: [], unassigned: [], warnings: [], engine: 'hybrid' };
+function hasPassportCueBefore(tokens: readonly Token[], tStart: number, rawLower: string): boolean {
+  const lo = Math.max(0, tStart - 4);
+  const parts: string[] = [];
+  for (let i = lo; i < tStart; i++) {
+    const tk = tokens[i];
+    if (tk.kind === 'blank_nl') {
+      parts.length = 0;
+      continue;
+    }
+    if (tk.kind === 'word') parts.push(tk.fold);
   }
+  const ctx = parts.join(' ');
+  if (/\b(?:hc|pp|passport|ho chieu|doc no|so hc)\b/.test(ctx)) return true;
+  // Also respect explicit table header column mentioning passport / hộ chiếu
+  if (/\b(?:passport|ho\s*chieu)\b/.test(rawLower.slice(0, 120))) return true;
+  return false;
+}
 
+function hasCmndCueBefore(tokens: readonly Token[], tStart: number): boolean {
+  const lo = Math.max(0, tStart - 3);
+  for (let i = lo; i < tStart; i++) {
+    const tk = tokens[i];
+    if (tk.kind === 'blank_nl' || tk.kind === 'nl') continue;
+    if (tk.kind === 'word' && (tk.fold === 'cmnd' || tk.fold === 'cmt')) return true;
+  }
+  return false;
+}
+
+function hasNonDobDateCueBefore(tokens: readonly Token[], tStart: number): boolean {
+  const lo = Math.max(0, tStart - 4);
+  const parts: string[] = [];
+  for (let i = lo; i < tStart; i++) {
+    const tk = tokens[i];
+    if (tk.kind === 'nl' || tk.kind === 'blank_nl') {
+      parts.length = 0;
+      continue;
+    }
+    if (tk.kind === 'word') parts.push(tk.fold);
+  }
+  const ctx = parts.join(' ');
+  return /\b(?:ngay cap|cap ngay|doi|issued|ngay het han|het han|exp|expiry|hsd|han su dung)\b/.test(ctx);
+}
+
+function isAmbiguousChildTitle(tokens: readonly Token[], sp: NeuralSpan): boolean {
+  if (sp.tEnd - sp.tStart !== 1) return false;
+  const f = tokens[sp.tStart].fold;
+  return f === 'mstr' || f === 'miss';
+}
+
+function shiftSpan(sp: Span | undefined, off: number): Span | undefined {
+  return sp ? [sp[0] + off, sp[1] + off] : undefined;
+}
+
+function shiftPassengerSpan(p: PassengerResult, off: number): PassengerResult {
+  const f = p.fields;
+  const sf = <T,>(fr: FieldResult<T>): FieldResult<T> => (fr.span ? { ...fr, span: shiftSpan(fr.span, off) } : fr);
+  return {
+    ...p,
+    sourceSpan: [p.sourceSpan[0] + off, p.sourceSpan[1] + off],
+    fields: {
+      fullName: sf(f.fullName),
+      surname: sf(f.surname),
+      givenName: sf(f.givenName),
+      gender: sf(f.gender),
+      type: sf(f.type),
+      birthday: sf(f.birthday),
+      documentType: sf(f.documentType),
+      documentCode: sf(f.documentCode),
+    },
+  };
+}
+
+/**
+ * Split oversized inputs (>256 tokens) on blank-line or newline boundaries so latency & memory
+ * remain strictly O(T) even on huge 1,500-passenger pastes!
+ */
+function splitRawIntoChunks(rawInput: string): Array<{ text: string; startOffset: number }> {
+  const chunks: Array<{ text: string; startOffset: number }> = [];
+  const lines = rawInput.split(/(\r?\n)/);
+  let curStart = 0;
+  let curEnd = 0;
+  let curTokApprox = 0;
+  let offset = 0;
+
+  for (let i = 0; i < lines.length; i += 2) {
+    const lineText = lines[i];
+    const delim = lines[i + 1] ?? '';
+    const pieceLen = lineText.length + delim.length;
+    const estToks = Math.max(1, lineText.trim().split(/\s+/).length + 2);
+    if (curTokApprox > 0 && curTokApprox + estToks > MAX_CHUNK_TOKENS) {
+      const slice = rawInput.slice(curStart, curEnd);
+      if (slice.trim()) chunks.push({ text: slice, startOffset: curStart });
+      curStart = offset;
+      curTokApprox = 0;
+    }
+    curEnd = offset + pieceLen;
+    curTokApprox += estToks;
+    offset += pieceLen;
+  }
+  const tail = rawInput.slice(curStart, curEnd);
+  if (tail.trim()) chunks.push({ text: tail, startOffset: curStart });
+  return chunks;
+}
+
+interface ParsedDobCand {
+  span: NeuralSpan;
+  rawSpan: Span;
+  parsed: ReturnType<typeof parseNeuralDateSpan>;
+  probs: Float32Array;
+  linkIdx: number;
+}
+
+interface ParsedDocCand {
+  span: NeuralSpan;
+  rawSpan: Span;
+  parsed: ReturnType<typeof parseNeuralDocSpan>;
+  probs: Float32Array;
+  linkIdx: number;
+}
+
+function assignOneToOne<T extends { probs: Float32Array; span: NeuralSpan }>(
+  cands: readonly T[],
+  nameLines: readonly number[],
+  tokens: readonly Token[],
+  isColumnPaste: boolean,
+  allowOverrideNone: boolean,
+): Array<{ paxIdx: number; cand: T; linkConf: number }> {
+  const numNames = nameLines.length;
+  // Count how many names sit on each line (for safe unambiguous same-line geometric binding!)
+  const namesPerLine = new Map<number, number>();
+  for (const ln of nameLines) namesPerLine.set(ln, (namesPerLine.get(ln) ?? 0) + 1);
+
+  const pairs: Array<{ ci: number; ni: number; score: number; rawProb: number }> = [];
+  for (let ci = 0; ci < cands.length; ci++) {
+    const probs = cands[ci].probs;
+    const noneProb = probs[numNames] ?? 0;
+    const attrLine = tokens[cands[ci].span.tStart].lineIdx;
+    const hasUniqueSameLineName = !isColumnPaste && namesPerLine.get(attrLine) === 1;
+    for (let ni = 0; ni < numNames; ni++) {
+      const p = probs[ni];
+      const sameLine = nameLines[ni] === attrLine;
+      // Structural safety: when a list has 1 name on a line, a phantom name above shifting
+      // `nameOrdinal` must NEVER let an attr cross lines onto the previous passenger!
+      if (hasUniqueSameLineName && sameLine) {
+        pairs.push({ ci, ni, score: 2 + p, rawProb: Math.max(p, 0.85) });
+      } else if (hasUniqueSameLineName && !sameLine) {
+        continue;
+      } else if (allowOverrideNone || p >= noneProb) {
+        pairs.push({ ci, ni, score: p, rawProb: p });
+      }
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score || a.ci - b.ci || a.ni - b.ni);
+  const usedC = new Set<number>();
+  const usedN = new Set<number>();
+  const assigned: Array<{ paxIdx: number; cand: T; linkConf: number }> = [];
+  for (const pr of pairs) {
+    if (usedC.has(pr.ci) || usedN.has(pr.ni)) continue;
+    usedC.add(pr.ci);
+    usedN.add(pr.ni);
+    assigned.push({ paxIdx: pr.ni, cand: cands[pr.ci], linkConf: pr.rawProb });
+  }
+  return assigned;
+}
+
+function parseSingleChunkNeural(
+  rawInput: string,
+  todayIso: string,
+  flightDateIso: string,
+  flightDateDefaulted: boolean,
+): ParseResult {
   const doc = tokenize(rawInput);
   const { tokens, norm } = doc;
+  const rawLower = norm.raw.toLowerCase();
   const model = getNeuralModel();
   const pred = runNeuralModel(model, tokens);
 
-  const nameSpans = pred.spans.filter(s => s.label === 'NAME');
+  const rawNameSpans = pred.spans.filter(s => s.label === 'NAME');
   const titleSpans = pred.spans.filter(s => s.label === 'TITLE');
   const unassigned: UnassignedSpan[] = [];
   const warnings = new Set<ReasonCode>();
+
+  // Filter out empty / punctuation-only NAME spans so we never emit ghost missing-name records!
+  const nameEntries: Array<{ origIdx: number; span: NeuralSpan; parsed: ReturnType<typeof parseNeuralNameSpan>; rawSpan: Span }> = [];
+  const origToFilteredName = new Map<number, number>();
+  for (let i = 0; i < rawNameSpans.length; i++) {
+    const ns = rawNameSpans[i];
+    const rSpan: Span = [tokens[ns.tStart].start, tokens[ns.tEnd - 1].end];
+    const parsed = parseNeuralNameSpan(norm.raw.slice(rSpan[0], rSpan[1]));
+    if (!parsed.fullName) continue;
+    origToFilteredName.set(i, nameEntries.length);
+    nameEntries.push({ origIdx: i, span: ns, parsed, rawSpan: rSpan });
+  }
 
   for (const sp of pred.spans) {
     if (sp.label === 'DATE_OTHER') {
@@ -72,41 +254,148 @@ export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {})
     }
   }
 
+  // Validate DOB & DOC candidates *BEFORE* link assignment (stops phones/times/DOI from evicting real CCCD/DOB!)
+  const validDobCands: ParsedDobCand[] = [];
+  const invalidDobCands: ParsedDobCand[] = [];
+  const validDocCands: ParsedDocCand[] = [];
+  const dobSpansAll: NeuralSpan[] = [];
+  const docSpansAll: NeuralSpan[] = [];
+
+  for (let li = 0; li < pred.links.length; li++) {
+    const lk = pred.links[li];
+    const rSpan: Span = [tokens[lk.attrSpan.tStart].start, tokens[lk.attrSpan.tEnd - 1].end];
+    const text = norm.raw.slice(rSpan[0], rSpan[1]);
+    if (lk.attrKind === 1) {
+      const parsed = parseNeuralDateSpan(text, todayIso, {
+        hasNonDobCue: hasNonDobDateCueBefore(tokens, lk.attrSpan.tStart),
+      });
+      if (parsed.iso) {
+        validDobCands.push({ span: lk.attrSpan, rawSpan: rSpan, parsed, probs: lk.probs, linkIdx: li });
+        dobSpansAll.push(lk.attrSpan);
+      } else if (parsed.notDob) {
+        unassigned.push({ text, span: rSpan, kind: 'date_non_dob' });
+      } else {
+        // Real calendar-invalid date like `29/02/2023` -> keep for INVALID_DOB review!
+        invalidDobCands.push({ span: lk.attrSpan, rawSpan: rSpan, parsed, probs: lk.probs, linkIdx: li });
+        dobSpansAll.push(lk.attrSpan);
+      }
+    } else if (lk.attrKind === 2) {
+      const parsed = parseNeuralDocSpan(
+        text,
+        hasPassportCueBefore(tokens, lk.attrSpan.tStart, rawLower),
+        hasCmndCueBefore(tokens, lk.attrSpan.tStart),
+      );
+      if (parsed.docType && parsed.docCode) {
+        validDocCands.push({ span: lk.attrSpan, rawSpan: rSpan, parsed, probs: lk.probs, linkIdx: li });
+        docSpansAll.push(lk.attrSpan);
+      } else {
+        unassigned.push({
+          text,
+          span: rSpan,
+          kind: parsed.reasons.includes('PHONE_REJECTED_AS_DOC') ? 'phone' : 'noise',
+        });
+      }
+    }
+  }
+
   // Detect stacked column paste geometrically (all NAME lines strictly separated from DOB/DOC lines)
-  const dobSpans = pred.spans.filter(s => s.label === 'DOB');
-  const docSpans = pred.spans.filter(s => s.label === 'DOC');
   let isColumnPaste = false;
-  if (nameSpans.length >= 2 && new Set(nameSpans.map(n => tokens[n.tStart].lineIdx)).size === nameSpans.length) {
-    const nMin = Math.min(...nameSpans.map(n => tokens[n.tStart].lineIdx));
-    const nMax = Math.max(...nameSpans.map(n => tokens[n.tStart].lineIdx));
-    const checkBlk = (arr: typeof dobSpans) =>
+  if (nameEntries.length >= 2 && new Set(nameEntries.map(n => tokens[n.span.tStart].lineIdx)).size === nameEntries.length) {
+    const nMin = Math.min(...nameEntries.map(n => tokens[n.span.tStart].lineIdx));
+    const nMax = Math.max(...nameEntries.map(n => tokens[n.span.tStart].lineIdx));
+    const checkBlk = (arr: readonly NeuralSpan[]) =>
       arr.length >= 2 &&
       new Set(arr.map(x => tokens[x.tStart].lineIdx)).size === arr.length &&
       (Math.max(...arr.map(x => tokens[x.tStart].lineIdx)) < nMin || Math.min(...arr.map(x => tokens[x.tStart].lineIdx)) > nMax);
-    if (checkBlk(dobSpans) || checkBlk(docSpans)) {
+    if (checkBlk(dobSpansAll) || checkBlk(docSpansAll)) {
       isColumnPaste = true;
       warnings.add('COLUMN_PASTE_REVIEW');
     }
   }
 
-  // Resolve 1-to-1 best attribute links per passenger
-  const paxDrafts = nameSpans.map(ns => ({
-    nameSpan: ns,
-    titles: [] as Array<{ span: typeof ns; conf: number; attrIdx: number; linkConf: number }>,
-    dob: null as null | { span: typeof ns; linkConf: number },
-    doc: null as null | { span: typeof ns; linkConf: number },
+  const paxDrafts = nameEntries.map(ne => ({
+    nameEntry: ne,
+    titles: [] as Array<{ span: NeuralSpan; conf: number; attrIdx: number; linkConf: number }>,
+    dob: null as null | { cand: ParsedDobCand; linkConf: number },
+    doc: null as null | { cand: ParsedDocCand; linkConf: number },
+    invalidDobReasons: [] as ReasonCode[],
   }));
 
+  // Helper to re-index probs to filtered nameEntries
+  const filterProbs = (probs: Float32Array): Float32Array => {
+    const out = new Float32Array(nameEntries.length + 1);
+    for (let oi = 0; oi < rawNameSpans.length; oi++) {
+      const fi = origToFilteredName.get(oi);
+      if (fi !== undefined) out[fi] = probs[oi];
+    }
+    out[nameEntries.length] = probs[rawNameSpans.length] ?? 0;
+    return out;
+  };
+
+  // Assign TITLE links (prefer unique same-line name when not column-paste so phantom headers cannot shift gender!)
+  const namesPerLine = new Map<number, number>();
+  const nameIdxByLine = new Map<number, number>();
+  for (let i = 0; i < nameEntries.length; i++) {
+    const ln = tokens[nameEntries[i].span.tStart].lineIdx;
+    namesPerLine.set(ln, (namesPerLine.get(ln) ?? 0) + 1);
+    nameIdxByLine.set(ln, i);
+  }
   for (const lk of pred.links) {
-    if (lk.targetNameIdx < 0 || lk.targetNameIdx >= paxDrafts.length) continue;
-    const d = paxDrafts[lk.targetNameIdx];
-    if (lk.attrKind === 0) {
-      const attrIdx = titleSpans.findIndex(ts => ts.tStart === lk.attrSpan.tStart);
-      if (attrIdx >= 0) d.titles.push({ span: lk.attrSpan, conf: lk.attrSpan.confidence, attrIdx, linkConf: lk.conf });
-    } else if (lk.attrKind === 1) {
-      if (!d.dob || lk.conf > d.dob.linkConf) d.dob = { span: lk.attrSpan, linkConf: lk.conf };
-    } else if (lk.attrKind === 2) {
-      if (!d.doc || lk.conf > d.doc.linkConf) d.doc = { span: lk.attrSpan, linkConf: lk.conf };
+    if (lk.attrKind !== 0) continue;
+    const attrLine = tokens[lk.attrSpan.tStart].lineIdx;
+    let fi: number | undefined;
+    let linkConf = lk.conf;
+    if (!isColumnPaste && namesPerLine.get(attrLine) === 1) {
+      fi = nameIdxByLine.get(attrLine);
+      linkConf = Math.max(lk.conf, 0.85);
+    } else {
+      fi = lk.targetNameIdx >= 0 ? origToFilteredName.get(lk.targetNameIdx) : undefined;
+    }
+    if (fi === undefined) continue;
+    const attrIdx = titleSpans.findIndex(ts => ts.tStart === lk.attrSpan.tStart);
+    if (attrIdx >= 0) {
+      paxDrafts[fi].titles.push({ span: lk.attrSpan, conf: lk.attrSpan.confidence, attrIdx, linkConf });
+    }
+  }
+
+  // 1-to-1 greedy bipartite assignment for validated DOB & DOC candidates (with unique same-line safety!)
+  const nameLines = nameEntries.map(ne => tokens[ne.span.tStart].lineIdx);
+  const filteredDobs = validDobCands.map(c => ({ ...c, probs: filterProbs(c.probs) }));
+  const dobAssign = assignOneToOne(filteredDobs, nameLines, tokens, isColumnPaste, isColumnPaste && filteredDobs.length === nameEntries.length);
+  const assignedDobLinks = new Set<number>();
+  for (const a of dobAssign) {
+    paxDrafts[a.paxIdx].dob = { cand: a.cand, linkConf: a.linkConf };
+    assignedDobLinks.add(a.cand.linkIdx);
+  }
+  for (const c of validDobCands) {
+    if (!assignedDobLinks.has(c.linkIdx)) {
+      unassigned.push({ text: norm.raw.slice(c.rawSpan[0], c.rawSpan[1]), span: c.rawSpan, kind: 'date_non_dob' });
+      warnings.add('UNASSIGNED_TOKENS_DROPPED');
+    }
+  }
+
+  // Attach calendar-invalid DOBs (`29/02/2023`) to their best unassigned passenger slot for review!
+  if (invalidDobCands.length > 0) {
+    const fInv = invalidDobCands.map(c => ({ ...c, probs: filterProbs(c.probs) }));
+    for (const a of assignOneToOne(fInv, nameLines, tokens, isColumnPaste, true)) {
+      if (!paxDrafts[a.paxIdx].dob) {
+        paxDrafts[a.paxIdx].invalidDobReasons.push('INVALID_DOB');
+      }
+    }
+    warnings.add('INVALID_DOB');
+  }
+
+  const filteredDocs = validDocCands.map(c => ({ ...c, probs: filterProbs(c.probs) }));
+  const docAssign = assignOneToOne(filteredDocs, nameLines, tokens, isColumnPaste, isColumnPaste && filteredDocs.length === nameEntries.length);
+  const assignedDocLinks = new Set<number>();
+  for (const a of docAssign) {
+    paxDrafts[a.paxIdx].doc = { cand: a.cand, linkConf: a.linkConf };
+    assignedDocLinks.add(a.cand.linkIdx);
+  }
+  for (const c of validDocCands) {
+    if (!assignedDocLinks.has(c.linkIdx)) {
+      unassigned.push({ text: norm.raw.slice(c.rawSpan[0], c.rawSpan[1]), span: c.rawSpan, kind: 'noise' });
+      warnings.add('UNASSIGNED_TOKENS_DROPPED');
     }
   }
 
@@ -126,48 +415,43 @@ export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {})
       tokens[sp.tStart].start,
       tokens[sp.tEnd - 1].end,
     ];
-    let minO = rawSpan(d.nameSpan)[0];
-    let maxO = rawSpan(d.nameSpan)[1];
+    let minO = d.nameEntry.rawSpan[0];
+    let maxO = d.nameEntry.rawSpan[1];
     const expand = (sp: Span) => {
       if (sp[0] < minO) minO = sp[0];
       if (sp[1] > maxO) maxO = sp[1];
     };
 
     // 1. Name
-    const nsRaw = rawSpan(d.nameSpan);
-    const parsedName = parseNeuralNameSpan(norm.raw.slice(nsRaw[0], nsRaw[1]));
+    const parsedName = d.nameEntry.parsed;
     const nReasons: ReasonCode[] = [...parsedName.reasons];
-    if (d.nameSpan.confidence < TAU_BIO_ACCEPT) nReasons.push('LOW_CONFIDENCE');
+    if (d.nameEntry.span.confidence < TAU_BIO_ACCEPT) nReasons.push('LOW_CONFIDENCE');
     if (isColumnPaste) nReasons.push('COLUMN_PASTE_REVIEW');
     const nStatus = nReasons.length > 0 ? 'review' : 'accepted';
-    if (parsedName.fullName) {
-      fields.fullName = { status: nStatus, value: parsedName.fullName, source: 'crf', confidence: d.nameSpan.confidence, span: nsRaw, reasons: nReasons };
-      if (parsedName.surname) fields.surname = { status: nStatus, value: parsedName.surname, source: 'crf', confidence: d.nameSpan.confidence, span: nsRaw, reasons: nReasons };
-      if (parsedName.givenName) fields.givenName = { status: nStatus, value: parsedName.givenName, source: 'crf', confidence: d.nameSpan.confidence, span: nsRaw, reasons: nReasons };
-    }
+    fields.fullName = { status: nStatus, value: parsedName.fullName, source: 'crf', confidence: d.nameEntry.span.confidence, span: d.nameEntry.rawSpan, reasons: nReasons };
+    if (parsedName.surname) fields.surname = { status: nStatus, value: parsedName.surname, source: 'crf', confidence: d.nameEntry.span.confidence, span: d.nameEntry.rawSpan, reasons: nReasons };
+    if (parsedName.givenName) fields.givenName = { status: nStatus, value: parsedName.givenName, source: 'crf', confidence: d.nameEntry.span.confidence, span: d.nameEntry.rawSpan, reasons: nReasons };
 
-    // 2. DOB
+    // 2. DOB (already validated before linking!)
     let resolvedDob: string | undefined;
     if (d.dob) {
-      const dsRaw = rawSpan(d.dob.span);
+      const dsRaw = d.dob.cand.rawSpan;
       expand(dsRaw);
-      const pd = parseNeuralDateSpan(norm.raw.slice(dsRaw[0], dsRaw[1]), todayIso);
+      const pd = d.dob.cand.parsed;
       const dReasons: ReasonCode[] = [...pd.reasons];
-      if (d.dob.span.confidence < TAU_BIO_ACCEPT || d.dob.linkConf < TAU_LINK_ACCEPT) dReasons.push('LOW_CONFIDENCE');
+      if (d.dob.cand.span.confidence < TAU_BIO_ACCEPT || d.dob.linkConf < TAU_LINK_ACCEPT) dReasons.push('LOW_CONFIDENCE');
       if (isColumnPaste) dReasons.push('COLUMN_PASTE_REVIEW');
-      if (pd.iso) {
-        resolvedDob = pd.iso;
-        fields.birthday = {
-          status: dReasons.length > 0 ? 'review' : 'accepted',
-          value: pd.iso,
-          source: 'crf',
-          confidence: Math.min(d.dob.span.confidence, d.dob.linkConf),
-          span: dsRaw,
-          reasons: dReasons,
-        };
-      } else {
-        fields.birthday = { status: 'missing', reasons: dReasons };
-      }
+      resolvedDob = pd.iso!;
+      fields.birthday = {
+        status: dReasons.length > 0 ? 'review' : 'accepted',
+        value: resolvedDob,
+        source: 'crf',
+        confidence: Math.min(d.dob.cand.span.confidence, d.dob.linkConf),
+        span: dsRaw,
+        reasons: [...new Set(dReasons)],
+      };
+    } else if (d.invalidDobReasons.length > 0) {
+      fields.birthday = { status: 'review', reasons: [...new Set(d.invalidDobReasons)] };
     }
 
     // 3. TITLE attrs (Head 2 with TAU_TITLE_ATTR safety clamp)
@@ -177,6 +461,7 @@ export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {})
     let titleType: PaxTypeCode | undefined;
     let titleTypeConf = 0;
     let titleTypeSpan: Span | undefined;
+    let hasLegacyAmbiguousChild = false;
     for (const ts of d.titles) {
       const tsRaw = rawSpan(ts.span);
       expand(tsRaw);
@@ -190,6 +475,7 @@ export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {})
         titleType = TITLE_TYPE_LABELS[attr.type] as PaxTypeCode;
         titleTypeConf = Math.min(attr.typeConf, ts.linkConf);
         titleTypeSpan = tsRaw;
+        if (isAmbiguousChildTitle(tokens, ts.span)) hasLegacyAmbiguousChild = true;
       }
     }
 
@@ -198,42 +484,41 @@ export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {})
     let cccdYear: number | undefined;
     let docRawSpan: Span | undefined;
     if (d.doc) {
-      const dr = rawSpan(d.doc.span);
+      const dr = d.doc.cand.rawSpan;
       docRawSpan = dr;
       expand(dr);
-      const pdoc = parseNeuralDocSpan(norm.raw.slice(dr[0], dr[1]));
-      if (pdoc.docType && pdoc.docCode) {
-        cccdGender = pdoc.cccdGender;
-        cccdYear = pdoc.cccdBirthYear;
-        const docReasons: ReasonCode[] = [...pdoc.reasons];
-        if (d.doc.span.confidence < TAU_BIO_ACCEPT || d.doc.linkConf < TAU_LINK_ACCEPT) docReasons.push('LOW_CONFIDENCE');
-        if (isColumnPaste) docReasons.push('COLUMN_PASTE_REVIEW');
-        if (pdoc.docType === 'CCCD' && cccdYear && resolvedDob && Number(resolvedDob.slice(0, 4)) !== cccdYear) {
-          docReasons.push('CCCD_DOB_MISMATCH');
-          if (fields.birthday.status !== 'missing') {
-            fields.birthday = {
-              ...fields.birthday,
-              status: 'review',
-              reasons: [...new Set([...fields.birthday.reasons, 'CCCD_DOB_MISMATCH' as ReasonCode])],
-            };
-          }
+      const pdoc = d.doc.cand.parsed;
+      cccdGender = pdoc.cccdGender;
+      cccdYear = pdoc.cccdBirthYear;
+      const docReasons: ReasonCode[] = [...pdoc.reasons];
+      if (d.doc.cand.span.confidence < TAU_BIO_ACCEPT || d.doc.linkConf < TAU_LINK_ACCEPT) docReasons.push('LOW_CONFIDENCE');
+      if (isColumnPaste) docReasons.push('COLUMN_PASTE_REVIEW');
+      if (pdoc.docType === 'CCCD' && cccdYear && resolvedDob && Number(resolvedDob.slice(0, 4)) !== cccdYear) {
+        docReasons.push('CCCD_DOB_MISMATCH');
+        if (fields.birthday.status !== 'missing') {
+          fields.birthday = {
+            ...fields.birthday,
+            status: 'review',
+            reasons: [...new Set([...fields.birthday.reasons, 'CCCD_DOB_MISMATCH' as ReasonCode])],
+          };
         }
-        if (pdoc.docType === 'CCCD' && cccdGender && titleGender && titleGender !== cccdGender) {
-          docReasons.push('CCCD_GENDER_MISMATCH');
-        }
-        const docSt = docReasons.length > 0 ? 'review' : 'accepted';
-        const conf = Math.min(d.doc.span.confidence, d.doc.linkConf);
-        fields.documentType = { status: docSt, value: pdoc.docType, source: 'crf', confidence: conf, span: dr, reasons: docReasons };
-        fields.documentCode = {
-          status: docSt,
-          value: pdoc.docCode,
-          ...(pdoc.alternatives ? { alternatives: pdoc.alternatives } : {}),
-          source: 'crf',
-          confidence: conf,
-          span: dr,
-          reasons: docReasons,
-        };
       }
+      if (pdoc.docType === 'CCCD' && cccdGender && titleGender && titleGender !== cccdGender) {
+        docReasons.push('CCCD_GENDER_MISMATCH');
+      }
+      const dedupDocReasons = [...new Set(docReasons)];
+      const docSt = dedupDocReasons.length > 0 ? 'review' : 'accepted';
+      const conf = Math.min(d.doc.cand.span.confidence, d.doc.linkConf);
+      fields.documentType = { status: docSt, value: pdoc.docType!, source: 'crf', confidence: conf, span: dr, reasons: dedupDocReasons };
+      fields.documentCode = {
+        status: docSt,
+        value: pdoc.docCode!,
+        ...(pdoc.alternatives ? { alternatives: pdoc.alternatives } : {}),
+        source: 'crf',
+        confidence: conf,
+        span: dr,
+        reasons: dedupDocReasons,
+      };
     }
 
     if (titleGender) {
@@ -253,35 +538,57 @@ export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {})
       fields.gender = { status: 'review', value: cccdGender, source: 'cccd', confidence: 0.7, span: docRawSpan, reasons: ['CCCD_INFERRED_GENDER'] };
     }
 
-    // Hard LBA age bounds (DOB always overrides title type)
+    // 5. Hard LBA age bounds + boundary & mismatch validators (mirrors `src/validate.ts`!)
     const ageType = resolvedDob ? inferPaxTypeFromDob(resolvedDob, flightDateIso, todayIso) : null;
+    const missingFlightDateBoundaryRisk =
+      flightDateDefaulted && resolvedDob && ageType && ageType !== 'OUT_OF_RANGE'
+        ? isFlightDateBoundaryRisk(resolvedDob, todayIso)
+        : false;
     if (ageType === 'OUT_OF_RANGE') {
       if (fields.birthday.status !== 'missing') {
         fields.birthday = { ...fields.birthday, status: 'review', reasons: [...new Set([...fields.birthday.reasons, 'DOB_OUT_OF_RANGE' as ReasonCode])] };
       }
       if (titleType) fields.type = { status: 'review', value: titleType, source: 'crf', confidence: 0.55, span: titleTypeSpan, reasons: ['DOB_OUT_OF_RANGE'] };
     } else if (ageType) {
-      const tReasons: ReasonCode[] = [];
-      if (isColumnPaste) tReasons.push('COLUMN_PASTE_REVIEW');
-      if (fields.birthday.status === 'review') tReasons.push(...fields.birthday.reasons);
-      fields.type = {
-        status: tReasons.length > 0 ? 'review' : 'accepted',
-        value: ageType,
-        source: 'derived',
-        confidence: tReasons.length > 0 ? 0.65 : 0.98,
-        span: titleTypeSpan ?? fields.birthday.span,
-        reasons: [...new Set(tReasons)],
-      };
+      if (titleType && titleType !== ageType && !(hasLegacyAmbiguousChild && (ageType === 'CHD' || ageType === 'INF'))) {
+        fields.type = {
+          status: 'review',
+          value: ageType,
+          alternatives: [titleType],
+          source: 'derived',
+          confidence: 0.65,
+          span: titleTypeSpan ?? fields.birthday.span,
+          reasons: ['PAX_TYPE_AGE_MISMATCH'],
+        };
+      } else {
+        const tReasons: ReasonCode[] = [];
+        if (isColumnPaste) tReasons.push('COLUMN_PASTE_REVIEW');
+        if (missingFlightDateBoundaryRisk) tReasons.push('LOW_CONFIDENCE');
+        if (fields.birthday.status === 'review') tReasons.push(...fields.birthday.reasons);
+        fields.type = {
+          status: tReasons.length > 0 ? 'review' : 'accepted',
+          value: ageType,
+          source: 'derived',
+          confidence: tReasons.length > 0 ? 0.65 : 0.98,
+          span: titleTypeSpan ?? fields.birthday.span,
+          reasons: [...new Set(tReasons)],
+        };
+      }
     } else if (titleType) {
       const tReasons: ReasonCode[] = [];
       if (isColumnPaste) tReasons.push('COLUMN_PASTE_REVIEW');
       if (titleTypeConf < TAU_LINK_ACCEPT) tReasons.push('LOW_CONFIDENCE');
-      fields.type = { status: tReasons.length > 0 ? 'review' : 'accepted', value: titleType, source: 'crf', confidence: titleTypeConf, span: titleTypeSpan, reasons: tReasons };
+      if (hasLegacyAmbiguousChild) {
+        tReasons.push('CHD_OR_INF_AMBIGUOUS');
+        fields.type = { status: 'review', value: titleType, alternatives: ['INF'], source: 'crf', confidence: 0.72, span: titleTypeSpan, reasons: tReasons };
+      } else {
+        fields.type = { status: tReasons.length > 0 ? 'review' : 'accepted', value: titleType, source: 'crf', confidence: titleTypeConf, span: titleTypeSpan, reasons: tReasons };
+      }
     }
 
     const data: PassengerData = {};
     const paxWarnings = new Set<ReasonCode>();
-    let needsReview = false;
+    let needsReview = d.invalidDobReasons.length > 0;
     for (const k of Object.keys(fields) as (keyof PassengerFields)[]) {
       const f = fields[k];
       for (const r of f.reasons) { paxWarnings.add(r); warnings.add(r); }
@@ -299,10 +606,47 @@ export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {})
     };
   });
 
-  return {
-    passengers,
-    unassigned,
-    warnings: [...warnings],
-    engine: 'hybrid+crf',
-  };
+  return { passengers, unassigned, warnings: [...warnings], engine: 'neural' };
+}
+
+export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {}): ParseResult {
+  const todayIso = opts.today ?? getDefaultTodayIso();
+  const flightDateDefaulted = !opts.flightDate;
+  const flightDateIso = opts.flightDate ?? todayIso;
+  if (!rawInput || !rawInput.trim()) {
+    return { passengers: [], unassigned: [], warnings: [], engine: 'neural' };
+  }
+
+  // Deterministic GDS/PNR wire-protocol parser runs first (`NM1...`, `1.1...`, `SSR DOCS ...`).
+  const gdsRes = tryParseGds(rawInput, flightDateIso, todayIso);
+  if (gdsRes) {
+    const allPax: PassengerResult[] = [...gdsRes.passengers];
+    const unassigned: UnassignedSpan[] = [];
+    const warnings = new Set<ReasonCode>(gdsRes.passengers.flatMap(p => p.warnings));
+    for (const lo of gdsRes.leftoverLines) {
+      const sub = parsePassengersNeural(lo.text, opts);
+      for (const p of sub.passengers) allPax.push(shiftPassengerSpan(p, lo.startOffset));
+      for (const u of sub.unassigned) unassigned.push({ ...u, span: shiftSpan(u.span, lo.startOffset) ?? u.span });
+      for (const w of sub.warnings) warnings.add(w);
+    }
+    allPax.sort((a, b) => a.sourceSpan[0] - b.sourceSpan[0] || a.sourceSpan[1] - b.sourceSpan[1]);
+    return { passengers: allPax, unassigned, warnings: [...warnings], engine: 'neural' };
+  }
+
+  // Safe chunking for huge pastes (>256 tokens) keeps memory & latency strictly bounded!
+  const chunks = splitRawIntoChunks(rawInput);
+  if (chunks.length <= 1) {
+    return parseSingleChunkNeural(rawInput, todayIso, flightDateIso, flightDateDefaulted);
+  }
+  const allPax: PassengerResult[] = [];
+  const unassigned: UnassignedSpan[] = [];
+  const warnings = new Set<ReasonCode>();
+  for (const ch of chunks) {
+    const sub = parseSingleChunkNeural(ch.text, todayIso, flightDateIso, flightDateDefaulted);
+    for (const p of sub.passengers) allPax.push(shiftPassengerSpan(p, ch.startOffset));
+    for (const u of sub.unassigned) unassigned.push({ ...u, span: shiftSpan(u.span, ch.startOffset) ?? u.span });
+    for (const w of sub.warnings) warnings.add(w);
+  }
+  allPax.sort((a, b) => a.sourceSpan[0] - b.sourceSpan[0] || a.sourceSpan[1] - b.sourceSpan[1]);
+  return { passengers: allPax, unassigned, warnings: [...warnings], engine: 'neural' };
 }

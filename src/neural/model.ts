@@ -4,7 +4,7 @@
  */
 
 import type { Token } from '../tokenize.ts';
-import { computePairFeatures, encodeTokenChars, encodeTokenMeta } from './char-factors.ts';
+import { computePairFeatures, encodeTokenCharsInto, encodeTokenMeta } from './char-factors.ts';
 import {
   base64ToUint8Array,
   conv1dGelu,
@@ -143,13 +143,22 @@ export interface NeuralSpan {
   readonly confidence: number;
 }
 
+export interface NeuralLinkPrediction {
+  readonly attrSpan: NeuralSpan;
+  readonly attrKind: 0 | 1 | 2;
+  readonly targetNameIdx: number;
+  readonly conf: number;
+  /** Calibrated softmax probabilities `[0..N-1]` for candidate names + `[N]` for NONE. */
+  readonly probs: Float32Array;
+}
+
 export interface NeuralPrediction {
   readonly bioIds: number[];
   readonly bioLabels: NeuralBioLabel[];
   readonly marginals: number[];
   readonly spans: NeuralSpan[];
   readonly titleAttrs: Array<{ gender: 0 | 1 | 2; genderConf: number; type: 0 | 1 | 2 | 3; typeConf: number }>;
-  readonly links: Array<{ attrSpan: NeuralSpan; attrKind: 0 | 1 | 2; targetNameIdx: number; conf: number }>;
+  readonly links: NeuralLinkPrediction[];
 }
 
 const DIM = 64;
@@ -178,35 +187,41 @@ export function runNeuralModel(model: LoadedNeuralModel, tokens: readonly Token[
     return { bioIds: [], bioLabels: [], marginals: [], spans: [], titleAttrs: [], links: [] };
   }
 
-  // 1. Factored CharCNN + Token Meta -> x[T, 64]
+  // 1. Factored CharCNN + Token Meta -> x[T, 64] (zero per-token allocations + skip dead padding!)
+  const baseBuf = new Uint8Array(MAX_CHARS_PER_TOKEN);
+  const caseBuf = new Uint8Array(MAX_CHARS_PER_TOKEN);
+  const modBuf = new Uint8Array(MAX_CHARS_PER_TOKEN);
+  const toneBuf = new Uint8Array(MAX_CHARS_PER_TOKEN);
+  const scriptBuf = new Uint8Array(MAX_CHARS_PER_TOKEN);
   const charBuf = new Float32Array(MAX_CHARS_PER_TOKEN * CHAR_DIM);
   const c3Out = new Float32Array(MAX_CHARS_PER_TOKEN * CHAR_H);
   const c5Out = new Float32Array(MAX_CHARS_PER_TOKEN * CHAR_H);
   const pooled = new Float32Array(CHAR_H * 4);
   const inCat = new Float32Array(TOK_CHAR_OUT + TOKEN_META_DIM);
   const xPre = new Float32Array(DIM);
-  let x = new Float32Array(T * DIM);
+  const x = new Float32Array(T * DIM);
 
   for (let t = 0; t < T; t++) {
-    const ch = encodeTokenChars(tokens[t].clean);
-    const L = Math.max(1, ch.length);
-    // Match PyTorch padded tensor [16, 26] so conv3/conv5 border positions see factor-0 embeddings identically!
-    for (let i = 0; i < MAX_CHARS_PER_TOKEN; i++) {
+    const rawLen = encodeTokenCharsInto(tokens[t].clean, baseBuf, caseBuf, modBuf, toneBuf, scriptBuf);
+    const L = Math.max(1, rawLen);
+    // Only fill positions actually seen by conv5 for t in [0..L-1] (0..min(16, L+2))
+    const fillEnd = Math.min(MAX_CHARS_PER_TOKEN, L + 2);
+    for (let i = 0; i < fillEnd; i++) {
       const o = i * CHAR_DIM;
-      const bOff = ch.base[i] * 12;
+      const bOff = baseBuf[i] * 12;
       for (let d = 0; d < 12; d++) charBuf[o + d] = model.embBase[bOff + d];
-      const caOff = ch.caze[i] * 4;
+      const caOff = caseBuf[i] * 4;
       for (let d = 0; d < 4; d++) charBuf[o + 12 + d] = model.embCase[caOff + d];
-      const mOff = ch.mod[i] * 4;
+      const mOff = modBuf[i] * 4;
       for (let d = 0; d < 4; d++) charBuf[o + 16 + d] = model.embMod[mOff + d];
-      const tnOff = ch.tone[i] * 4;
+      const tnOff = toneBuf[i] * 4;
       for (let d = 0; d < 4; d++) charBuf[o + 20 + d] = model.embTone[tnOff + d];
-      const scOff = ch.script[i] * 2;
+      const scOff = scriptBuf[i] * 2;
       charBuf[o + 24] = model.embScript[scOff];
       charBuf[o + 25] = model.embScript[scOff + 1];
     }
-    conv1dGelu(charBuf, MAX_CHARS_PER_TOKEN, CHAR_DIM, model.c3W, model.c3B, CHAR_H, 3, c3Out);
-    conv1dGelu(charBuf, MAX_CHARS_PER_TOKEN, CHAR_DIM, model.c5W, model.c5B, CHAR_H, 5, c5Out);
+    conv1dGelu(charBuf, MAX_CHARS_PER_TOKEN, CHAR_DIM, model.c3W, model.c3B, CHAR_H, 3, c3Out, L);
+    conv1dGelu(charBuf, MAX_CHARS_PER_TOKEN, CHAR_DIM, model.c5W, model.c5B, CHAR_H, 5, c5Out, L);
 
     const invL = 1 / L;
     for (let c = 0; c < CHAR_H; c++) {
@@ -396,11 +411,15 @@ export function runNeuralModel(model: LoadedNeuralModel, tokens: readonly Token[
   }
   for (let d = 0; d < LINK_D; d++) nameProj[nameSpans.length * LINK_D + d] = model.noneVec[d];
 
+  // O(1) blank-line prefix sum (replaces O(A * N * T) scan that froze on huge pastes!)
+  const blankPrefix = new Int32Array(T + 1);
+  for (let k = 0; k < T; k++) {
+    blankPrefix[k + 1] = blankPrefix[k] + (tokens[k].kind === 'blank_nl' ? 1 : 0);
+  }
   const hasBlankBetween = (a: number, b: number): boolean => {
-    const lo = Math.min(a, b);
-    const hi = Math.max(a, b);
-    for (let k = lo; k < hi; k++) if (tokens[k].kind === 'blank_nl') return true;
-    return false;
+    const lo = a < b ? a : b;
+    const hi = a < b ? b : a;
+    return blankPrefix[hi] > blankPrefix[lo];
   };
 
   const aProj = new Float32Array(LINK_D);
@@ -444,6 +463,7 @@ export function runNeuralModel(model: LoadedNeuralModel, tokens: readonly Token[
       attrKind: ak,
       targetNameIdx: best < N ? best : -1,
       conf: scores[best],
+      probs: scores,
     };
   });
 

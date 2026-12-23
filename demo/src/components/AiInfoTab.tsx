@@ -4,9 +4,9 @@ import { StyleSheet, Text, View } from 'react-native';
 interface BarMetricProps {
   label: string;
   hint: string;
-  legacy: number;
   hybrid: number;
-  crf: number;
+  neural: number;
+  guard?: number;
   lowerIsBetter?: boolean;
 }
 
@@ -35,7 +35,7 @@ function BarRow({
   );
 }
 
-function BarMetric({ label, hint, legacy, hybrid, crf, lowerIsBetter }: BarMetricProps) {
+function BarMetric({ label, hint, hybrid, neural, guard, lowerIsBetter }: BarMetricProps) {
   return (
     <View style={styles.metricCard}>
       <View style={styles.metricHeader}>
@@ -45,9 +45,9 @@ function BarMetric({ label, hint, legacy, hybrid, crf, lowerIsBetter }: BarMetri
         </Text>
       </View>
       <Text style={styles.metricHint}>{hint}</Text>
-      <BarRow name="Legacy" value={legacy} color="#D92D20" />
-      <BarRow name="Hybrid" value={hybrid} color="#0B4A6F" />
-      <BarRow name="CRF 48KB" value={crf} color="#12B76A" />
+      <BarRow name="Rule v0.5" value={hybrid} color="#0B4A6F" />
+      <BarRow name="Neural AI" value={neural} color="#12B76A" />
+      {guard !== undefined ? <BarRow name="Guard" value={guard} color="#7F56D9" /> : null}
     </View>
   );
 }
@@ -56,72 +56,71 @@ export function AiInfoTab() {
   return (
     <View style={styles.container}>
       <View style={styles.heroCard}>
-        <Text style={styles.heroTitle}>Kết quả sau review (đã tính cả khách ảo)</Text>
+        <Text style={styles.heroTitle}>Track B Iter 3 — HierSepCNN_CRF (132.7 KB INT8)</Text>
         <Text style={styles.heroSub}>
-          Đo trên 100 tin nhắn Zalo giả lập đời thường (191 khách, do Gemini 4 Neon soạn riêng — không phải tin khách thật).
+          Đo bằng evaluate.ts (content-aligned, 0% trùng cụm câu với test_neon). Lưu ý: tất cả tập hiện tại vẫn là dữ liệu giả lập, chưa có tin nhắn đặt vé thật.
         </Text>
         <Text style={styles.heroNote}>
-          Trên tập edge-case sealed_v2 (300 tin / 450 khách): Hybrid đạt 63.1% PEM, 83.3% ValPEM, FAR 5.65% (chỉ 2 lỗi tráo dòng).
+          Parity PyTorch INT8 ↔ Pure-TS đạt 100.000% trên cả 3 heads (BIO 2,753/2,753 · Title 119/119 · Link 340/340). Hall = 0 · Swaps = 0 trên cả 3 tập (1,060 khách).
         </Text>
       </View>
 
       <BarMetric
-        label="Đúng toàn bộ hành khách (PEM)"
-        hint="v0.4 sửa lỗi Hân/hạn, Đoàn, chữ thường không dấu, bảng & GDS."
-        legacy={0.5}
-        hybrid={70.7}
-        crf={71.7}
+        label="test_neon · PEM (chính xác tuyệt đối)"
+        hint="100 tin Zalo đời thường (191 khách, 0 rò rỉ câu). Neural thắng +3.1 pp."
+        hybrid={71.2}
+        neural={74.4}
       />
       <BarMetric
-        label="Đúng giá trị (kể cả cảnh báo - ValPEM)"
-        hint="Lấy đúng thông tin để người dùng chỉ cần xem lại và bấm xác nhận."
-        legacy={0.5}
-        hybrid={79.6}
-        crf={81.2}
+        label="test_neon · ValPEM (đúng giá trị)"
+        hint="Đúng thông tin bất kể accepted/review. Neural đạt DEM 95.3%."
+        hybrid={80.6}
+        neural={83.8}
       />
       <BarMetric
-        label="Đúng số giấy tờ (DEM)"
-        hint="Đúng cả loại giấy tờ (CCCD/Hộ chiếu) và từng chữ số."
-        legacy={15.5}
-        hybrid={89.2}
-        crf={89.2}
+        label="sealed_v2 · PEM (300 tin khó / 450 khách)"
+        hint="Khách ảo giảm 79% (43 → 9), Count tăng 90% → 95%, FAR giảm gần một nửa."
+        hybrid={61.6}
+        neural={64.2}
       />
       <BarMetric
-        label="Đếm đúng số khách"
-        hint="Giảm mạnh khách ảo so với bản cũ (137 → 18)."
-        legacy={29.0}
-        hybrid={86.0}
-        crf={86.0}
+        label="sealed_v2 · ValPEM (đúng giá trị)"
+        hint="Vượt Rule v0.5 +3.1 pp dù không dùng từ điển họ/tên."
+        hybrid={82.0}
+        neural={85.1}
       />
       <BarMetric
-        label="Tỷ lệ điền sai không cảnh báo (FAR)"
-        hint="Đã tính phạt toàn bộ khách ảo (giảm ~10× so với Legacy 82.0%)."
-        legacy={82.0}
-        hybrid={8.3}
-        crf={7.5}
+        label="Tỷ lệ điền sai không cảnh báo (FAR · sealed_v2)"
+        hint="Dual-Track Guard (Rule v0.5 × Neural AI) giảm FAR xuống chỉ 1.17% (21/1,791)."
+        hybrid={4.5}
+        neural={2.4}
+        guard={1.2}
         lowerIsBetter
       />
 
       <View style={styles.infoCard}>
-        <Text style={styles.infoTitle}>Về thư viện react-native-executorch (ExecuTorch)</Text>
+        <Text style={styles.infoTitle}>Kiến trúc & Hiệu năng</Text>
         <Text style={styles.infoText}>
-          • <Text style={styles.bold}>ExecuTorch v1.0.0</Text> (Software Mansion) rất mạnh để chạy model AI lớn offline trên điện thoại như LLM, OCR, nhận diện ảnh.
+          • <Text style={styles.bold}>107,423 tham số · 132.7 KB INT8 (`PNR2`):</Text> Factored CharCNN (giữ nguyên dấu tiếng Việt `Hân ≠ hạn` + fix emoji code-point) → 6 block Depthwise-Separable Dilated CNN → BIO-CRF + TitleAttr + Biaffine 32d.
         </Text>
         <Text style={styles.infoText}>
-          • <Text style={styles.bold}>Không chạy được trên Expo Go</Text> — cần build native riêng (`expo run:ios` / `run:android`) và nhúng thêm runtime C++ làm app nặng hơn đáng kể.
+          • <Text style={styles.bold}>Độ trễ Node JIT (test_neon):</Text> `p50 = 9.58 ms`, `p95 = 17.49 ms` sau khi bỏ tính thừa CharCNN trên padding (~83% FLOPs CharCNN).
         </Text>
         <Text style={styles.infoText}>
-          • Bản hiện tại dùng <Text style={styles.bold}>Hybrid thuần TS (0 KB model)</Text> làm mặc định vì an toàn và ổn định hơn trên tập edge-case; CRF chỉ bật tùy chọn để so sánh.
+          • <Text style={styles.bold}>An toàn nghiệp vụ xác định:</Text> giữ nguyên `tryParseGds` (GDS/SSR DOCS), toán lịch/tuổi LBA, kiểm tra CCCD 07/2016, giữ chữ `P` khi có cue hộ chiếu, chặn tiền VND (`2500000D`) và năm hết hạn tương lai (`15MAR30`).
         </Text>
         <Text style={styles.infoText}>
-          • <Text style={styles.bold}>Khi nào mới cần ExecuTorch?</Text> Khi có ≥ 200–500 tin nhắn đặt vé thật đã ẩn danh. Lúc đó ta mới huấn luyện mô hình neural nhỏ và chạy qua C++ Nitro hoặc ExecuTorch (`.pte`) dev build để đo trực tiếp.
+          • <Text style={styles.bold}>Dual-Track Guard:</Text> trên `test_neon` giảm FAR `5.06% → 0.78%`, trên `sealed_v1` giảm `1.28% → 0.29%`.
         </Text>
       </View>
 
       <View style={styles.infoCard}>
-        <Text style={styles.infoTitle}>Trạng thái tích hợp LBA</Text>
+        <Text style={styles.infoTitle}>Bước tiếp theo để lên Production</Text>
         <Text style={styles.infoText}>
-          • App demo này nằm hoàn toàn riêng tại `/Users/datacom/Desktop/PassengerNER/demo`.
+          • Hiện mặc định SDK (`src/hybrid.ts`) vẫn giữ <Text style={styles.bold}>Rule v0.5 (0 KB model)</Text>; Neural AI nằm riêng tại `src/neural/index.ts` (lazy-loaded trong demo).
+        </Text>
+        <Text style={styles.infoText}>
+          • Cần thu thập <Text style={styles.bold}>200–500 tin nhắn đại lý thật</Text> đã ẩn danh và đo độ trễ trên Android release Hermes thật trước khi chuyển mặc định.
         </Text>
         <Text style={styles.infoText}>
           • Repo app LBA hiện chưa bị chỉnh sửa bất kỳ file nào.
@@ -134,14 +133,14 @@ export function AiInfoTab() {
 const styles = StyleSheet.create({
   container: { gap: 12 },
   heroCard: {
-    backgroundColor: '#0B4A6F',
+    backgroundColor: '#027A48',
     borderRadius: 14,
     padding: 16,
     gap: 6,
   },
-  heroTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
-  heroSub: { color: '#E0F2FE', fontSize: 13, lineHeight: 19 },
-  heroNote: { color: '#BAE6FD', fontSize: 11, fontStyle: 'italic' },
+  heroTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  heroSub: { color: '#D1FADF', fontSize: 12.5, lineHeight: 18.5 },
+  heroNote: { color: '#ECFDF3', fontSize: 11, fontStyle: 'italic' },
   metricCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
@@ -156,7 +155,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  metricTitle: { fontSize: 14, fontWeight: '700', color: '#101828', flex: 1 },
+  metricTitle: { fontSize: 13.5, fontWeight: '700', color: '#101828', flex: 1 },
   metricTag: {
     fontSize: 10,
     fontWeight: '600',
@@ -187,6 +186,6 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   infoTitle: { fontSize: 14, fontWeight: '700', color: '#101828' },
-  infoText: { fontSize: 13, color: '#344054', lineHeight: 20 },
+  infoText: { fontSize: 12.5, color: '#344054', lineHeight: 19 },
   bold: { fontWeight: '700', color: '#101828' },
 });

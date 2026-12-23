@@ -19,6 +19,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { processString as legacyProcessString } from '../baseline/legacy-runner.ts';
+import { applyDisagreementGuard } from '../src/neural/disagreement.ts';
+import { parsePassengersNeural } from '../src/neural/decode.ts';
 import { parsePassengers } from '../src/parse.ts';
 import { foldAscii } from '../src/normalize.ts';
 import type { DatasetRecord, EvalPassengerGold, PassengerData, PassengerResult } from '../src/types.ts';
@@ -133,7 +135,7 @@ function isNameGroundedInSource(fullName: string, foldedSource: string): boolean
 
 function scoreMessage(
   rec: DatasetRecord,
-  engine: 'legacy' | 'hybrid' | 'hybrid+crf',
+  engine: 'legacy' | 'hybrid' | 'hybrid+crf' | 'neural' | 'hybrid+guard' | 'hybrid+gname',
 ): MsgScore {
   const goldPax = rec.passengers;
   const count: MsgScore = {
@@ -167,6 +169,28 @@ function scoreMessage(
       .replace(/[\u0300-\u036f]/g, '');
     const leg = legacyProcessString(folded) as Array<Record<string, unknown>>;
     preds = leg.map(x => ({ data: legacyToPassengerData(x) }));
+  } else if (engine === 'neural') {
+    const res = parsePassengersNeural(rec.text, {
+      flightDate: rec.flightDate ?? '2026-06-15',
+      today: rec.today ?? '2026-01-10',
+    });
+    preds = res.passengers.map(p => ({ data: p.data, raw: p }));
+  } else if (engine === 'hybrid+guard' || engine === 'hybrid+gname') {
+    const hyb = parsePassengers(rec.text, {
+      flightDate: rec.flightDate ?? '2026-06-15',
+      today: rec.today ?? '2026-01-10',
+      useCrf: false,
+    });
+    const neu = parsePassengersNeural(rec.text, {
+      flightDate: rec.flightDate ?? '2026-06-15',
+      today: rec.today ?? '2026-01-10',
+    });
+    const res = applyDisagreementGuard(
+      hyb,
+      neu,
+      engine === 'hybrid+gname' ? { fields: ['fullName'] } : undefined,
+    );
+    preds = res.passengers.map(p => ({ data: p.data, raw: p }));
   } else {
     const res = parsePassengers(rec.text, {
       flightDate: rec.flightDate ?? '2026-06-15',
@@ -375,6 +399,7 @@ function loadSet(name: string): DatasetRecord[] {
     dev: join(process.cwd(), 'data', 'dev.jsonl'),
     sealed: join(process.cwd(), 'data', 'sealed.jsonl'),
     sealed_v2: join(process.cwd(), 'data', 'sealed_v2.jsonl'),
+    test_neon: join(process.cwd(), 'data', 'realistic', 'test_neon.jsonl'),
     unseen: join(process.cwd(), 'data', 'generated', 'test_unseen.jsonl'),
     dev_syn: join(process.cwd(), 'data', 'generated', 'dev_syn.jsonl'),
   };
@@ -406,11 +431,15 @@ function main(): void {
   const args = process.argv.slice(2);
   let setName = 'dev';
   let useCrf = false;
+  let useNeural = false;
+  let useGuard = false;
   let compare = false;
   let slices = false;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--set' && args[i + 1]) setName = args[++i];
     if (args[i] === '--crf') useCrf = true;
+    if (args[i] === '--neural') useNeural = true;
+    if (args[i] === '--guard') useGuard = true;
     if (args[i] === '--compare') compare = true;
     if (args[i] === '--slices') slices = true;
   }
@@ -424,7 +453,29 @@ function main(): void {
   fmt(aggregate(legScores), 'legacy');
   fmt(aggregate(hybScores), 'hybrid');
 
-  if (useCrf || compare) {
+  if (useNeural) {
+    const neuScores = records.map(r => scoreMessage(r, 'neural'));
+    fmt(aggregate(neuScores), 'neural');
+    if (compare) {
+      const boot = pairedBootstrap(hybScores, neuScores);
+      console.log(`\nPaired Bootstrap (neural - hybrid, 2000 resamples):`);
+      console.log(
+        `  PEM diff: ${boot.pemDiff >= 0 ? '+' : ''}${boot.pemDiff.toFixed(2)} pp  [95% CI: ${boot.pemLo.toFixed(2)}, ${boot.pemHi.toFixed(2)}]`,
+      );
+      console.log(
+        `  Cov diff: ${boot.covDiff >= 0 ? '+' : ''}${boot.covDiff.toFixed(2)} pp  [95% CI: ${boot.covLo.toFixed(2)}, ${boot.covHi.toFixed(2)}]`,
+      );
+      console.log(`  FAR diff: ${boot.farDiff >= 0 ? '+' : ''}${boot.farDiff.toFixed(2)} pp`);
+    }
+    if (useGuard) {
+      fmt(aggregate(records.map(r => scoreMessage(r, 'hybrid+gname'))), 'hyb+gname');
+      fmt(aggregate(records.map(r => scoreMessage(r, 'hybrid+guard'))), 'hyb+guard');
+    }
+    if (slices) {
+      printSliceTable(hybScores, 'hybrid');
+      printSliceTable(neuScores, 'neural');
+    }
+  } else if (useCrf || compare) {
     const crfScores = records.map(r => scoreMessage(r, 'hybrid+crf'));
     fmt(aggregate(crfScores), 'hybrid+crf');
 

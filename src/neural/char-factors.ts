@@ -80,9 +80,9 @@ for (const [lo, base] of LATIN_EXT) {
 
 const UNKNOWN_PACKED = pack(47, 0, 0, 0, 0);
 
-/** Return packed factor for a single UTF-16 code unit (O(1) Map lookup). */
-export function lookupCharFactor(codeUnit: number): number {
-  return CHAR_TABLE.get(codeUnit) ?? UNKNOWN_PACKED;
+/** Return packed factor for a single Unicode code point (O(1) Map lookup). */
+export function lookupCharFactor(codePoint: number): number {
+  return CHAR_TABLE.get(codePoint) ?? UNKNOWN_PACKED;
 }
 
 export interface EncodedTokenChars {
@@ -94,51 +94,91 @@ export interface EncodedTokenChars {
   readonly length: number;
 }
 
+// Reusable scratch array for code-point extraction (zero per-token allocations for typical tokens).
+const cpScratch: number[] = [];
+
+function extractCodePoints(clean: string): number {
+  cpScratch.length = 0;
+  const n = clean.length;
+  for (let i = 0; i < n; ) {
+    const cp = clean.codePointAt(i)!;
+    cpScratch.push(cp);
+    i += cp > 0xffff ? 2 : 1;
+  }
+  return cpScratch.length;
+}
+
+/** Count Unicode code points without allocating a string/array (matches Python `len()`). */
+export function countCodePoints(s: string): number {
+  let count = 0;
+  const n = s.length;
+  for (let i = 0; i < n; ) {
+    const cp = s.codePointAt(i)!;
+    count++;
+    i += cp > 0xffff ? 2 : 1;
+  }
+  return count;
+}
+
 /**
- * Encode a token's `clean` text into fixed length `MAX_CHARS_PER_TOKEN = 16`.
- * Longer tokens keep 12 leading + 4 trailing chars so glued suffixes (`NGUYENMR`) are never dropped.
+ * Zero-allocation variant of `encodeTokenChars` (matches Python code-point indexing exactly,
+ * fixing astral-plane emoji skew where UTF-16 `.length` differs from Python `len()`).
+ * Longer tokens keep 12 leading + 4 trailing code points so glued suffixes (`NGUYENMR`) survive.
  */
+export function encodeTokenCharsInto(
+  clean: string,
+  base: Uint8Array,
+  caze: Uint8Array,
+  mod: Uint8Array,
+  tone: Uint8Array,
+  script: Uint8Array,
+): number {
+  base.fill(0);
+  caze.fill(0);
+  mod.fill(0);
+  tone.fill(0);
+  script.fill(0);
+
+  const n = extractCodePoints(clean);
+  if (n <= MAX_CHARS_PER_TOKEN) {
+    for (let i = 0; i < n; i++) {
+      const p = lookupCharFactor(cpScratch[i]);
+      base[i] = p & 63;
+      caze[i] = (p >> 6) & 3;
+      mod[i] = (p >> 8) & 7;
+      tone[i] = (p >> 11) & 7;
+      script[i] = (p >> 14) & 3;
+    }
+    return n;
+  }
+  for (let i = 0; i < 12; i++) {
+    const p = lookupCharFactor(cpScratch[i]);
+    base[i] = p & 63;
+    caze[i] = (p >> 6) & 3;
+    mod[i] = (p >> 8) & 7;
+    tone[i] = (p >> 11) & 7;
+    script[i] = (p >> 14) & 3;
+  }
+  for (let i = 0; i < 4; i++) {
+    const p = lookupCharFactor(cpScratch[n - 4 + i]);
+    const idx = 12 + i;
+    base[idx] = p & 63;
+    caze[idx] = (p >> 6) & 3;
+    mod[idx] = (p >> 8) & 7;
+    tone[idx] = (p >> 11) & 7;
+    script[idx] = (p >> 14) & 3;
+  }
+  return MAX_CHARS_PER_TOKEN;
+}
+
 export function encodeTokenChars(clean: string): EncodedTokenChars {
   const base = new Uint8Array(MAX_CHARS_PER_TOKEN);
   const caze = new Uint8Array(MAX_CHARS_PER_TOKEN);
   const mod = new Uint8Array(MAX_CHARS_PER_TOKEN);
   const tone = new Uint8Array(MAX_CHARS_PER_TOKEN);
   const script = new Uint8Array(MAX_CHARS_PER_TOKEN);
-
-  const n = clean.length;
-  let len = 0;
-  if (n <= MAX_CHARS_PER_TOKEN) {
-    len = n;
-    for (let i = 0; i < n; i++) {
-      const p = lookupCharFactor(clean.charCodeAt(i));
-      base[i] = p & 63;
-      caze[i] = (p >> 6) & 3;
-      mod[i] = (p >> 8) & 7;
-      tone[i] = (p >> 11) & 7;
-      script[i] = (p >> 14) & 3;
-    }
-  } else {
-    len = MAX_CHARS_PER_TOKEN;
-    for (let i = 0; i < 12; i++) {
-      const p = lookupCharFactor(clean.charCodeAt(i));
-      base[i] = p & 63;
-      caze[i] = (p >> 6) & 3;
-      mod[i] = (p >> 8) & 7;
-      tone[i] = (p >> 11) & 7;
-      script[i] = (p >> 14) & 3;
-    }
-    for (let i = 0; i < 4; i++) {
-      const p = lookupCharFactor(clean.charCodeAt(n - 4 + i));
-      const idx = 12 + i;
-      base[idx] = p & 63;
-      caze[idx] = (p >> 6) & 3;
-      mod[idx] = (p >> 8) & 7;
-      tone[idx] = (p >> 11) & 7;
-      script[idx] = (p >> 14) & 3;
-    }
-  }
-
-  return { base, caze, mod, tone, script, length: len };
+  const length = encodeTokenCharsInto(clean, base, caze, mod, tone, script);
+  return { base, caze, mod, tone, script, length };
 }
 
 const KIND_IDX: Readonly<Record<Token['kind'], number>> = {
@@ -172,10 +212,10 @@ export function encodeTokenMeta(t: Token, out: Float32Array, offset: number): vo
   for (let i = 0; i < TOKEN_META_DIM; i++) out[offset + i] = 0;
   out[offset + KIND_IDX[t.kind]] = 1;
   out[offset + 7 + CASE_IDX[t.casing]] = 1;
-  const len = t.clean.length;
+  const len = countCodePoints(t.clean);
   out[offset + 12] = Math.min(1.5, Math.log1p(len) / 3);
   let digits = 0;
-  for (let i = 0; i < len; i++) {
+  for (let i = 0; i < t.clean.length; i++) {
     const c = t.clean.charCodeAt(i);
     if (c >= 48 && c <= 57) digits++;
   }
