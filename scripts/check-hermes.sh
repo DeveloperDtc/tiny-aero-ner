@@ -22,7 +22,8 @@ if command -v npx >/dev/null 2>&1 && [[ -d node_modules/typescript ]]; then
     src/segment.ts src/validate.ts src/parse.ts src/adapters/lba.ts \
     src/parsers/gds.ts src/parsers/table.ts \
     src/detect/dob.ts src/detect/document.ts src/detect/title.ts src/detect/name.ts \
-    src/crf/hash.ts src/crf/features.ts src/crf/viterbi.ts src/crf/weights.generated.ts
+    src/crf/hash.ts src/crf/features.ts src/crf/viterbi.ts src/crf/weights.generated.ts \
+    src/neural/types.ts src/neural/char-factors.ts src/neural/ops.ts src/neural/model.ts src/neural/parse-fields.ts src/neural/decode.ts src/neural/weights.generated.ts
   # Compile every emitted JS file individually with hermesc to prove Hermes syntax/regex compatibility
   COUNT=0
   for f in $(find artifacts/hermes-check -name '*.js' | sort); do

@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { LegacyPassenger } from '../../../baseline/legacy-runner.ts';
 import type { ParseResult } from '../../../src/types.ts';
-import { CRF_MODEL_META } from '../../../src/crf/weights.generated.ts';
+import { NEURAL_MODEL_META } from '../../../src/neural/weights.generated.ts';
 import { formatDocType, formatGender } from '../labels.ts';
 
 interface Props {
@@ -38,7 +38,7 @@ function summarizeV2(res: ParseResult): string[] {
 }
 
 export function CompareView({ legacy, hybrid, crf }: Props) {
-  const crfKb = (CRF_MODEL_META.rawBytes / 1024).toFixed(1);
+  const neuralKb = (NEURAL_MODEL_META.rawBytes / 1024).toFixed(1);
   const blocks = [
     {
       title: 'Legacy (code LBA cũ)',
@@ -50,21 +50,21 @@ export function CompareView({ legacy, hybrid, crf }: Props) {
       lines: legacy.items.map(summarizeLegacy),
     },
     {
-      title: 'Hybrid (thuần TS · 0 KB model)',
+      title: 'Hybrid v0.5 (Rule · 0 KB model)',
       accent: '#0B4A6F',
       bg: '#F0F9FF',
       count: hybrid.res.passengers.length,
       ms: hybrid.ms,
-      note: `${hybrid.res.passengers.filter(p => p.needsReview).length} khách cần kiểm tra · mặc định an toàn`,
+      note: `${hybrid.res.passengers.filter(p => p.needsReview).length} khách cần kiểm tra · mặc định hiện hành`,
       lines: summarizeV2(hybrid.res),
     },
     {
-      title: `Hybrid + CRF (thuần TS · ${crfKb} KB model)`,
+      title: `Track B Neural AI (HierSepCNN · ${neuralKb} KB INT8)`,
       accent: '#027A48',
       bg: '#ECFDF3',
       count: crf.res.passengers.length,
       ms: crf.ms,
-      note: `${crf.res.passengers.filter(p => p.needsReview).length} khách cần kiểm tra · AI siêu nhẹ ${crfKb} KB`,
+      note: `${crf.res.passengers.filter(p => p.needsReview).length} khách cần kiểm tra · 0 từ điển, 0 if-else tên`,
       lines: summarizeV2(crf.res),
     },
   ];

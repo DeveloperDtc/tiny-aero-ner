@@ -13,7 +13,8 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { processString as legacyProcessString } from '../baseline/legacy-runner.ts';
 import { parsePassengers } from '../src/parse.ts';
-import { CRF_MODEL_META } from '../src/crf/weights.generated.ts';
+import { parsePassengersNeural } from '../src/neural/decode.ts';
+import { NEURAL_MODEL_META } from '../src/neural/weights.generated.ts';
 import { AiInfoTab } from './src/components/AiInfoTab.tsx';
 import { CompareView } from './src/components/CompareView.tsx';
 import { PassengerCard } from './src/components/PassengerCard.tsx';
@@ -21,7 +22,7 @@ import { formatDocType, formatGender, UNASSIGNED_KIND_LABELS } from './src/label
 import { DEFAULT_FLIGHT_DATE, DEFAULT_TODAY, DEMO_PRESETS } from './src/presets.ts';
 
 type MainTab = 'demo' | 'info';
-type EngineMode = 'compare' | 'crf' | 'hybrid' | 'legacy';
+type EngineMode = 'compare' | 'neural' | 'hybrid' | 'legacy';
 
 function foldLegacyInput(raw: string): string {
   return raw
@@ -59,14 +60,14 @@ function DemoScreen() {
     return { res, ms: Math.max(0.01, nowMs() - t1) };
   }, [text, mode]);
 
-  const activeCrf = useMemo(() => {
-    if (mode !== 'crf' && mode !== 'compare') return null;
+  const activeNeural = useMemo(() => {
+    if (mode !== 'neural' && mode !== 'compare') return null;
     const t2 = nowMs();
-    const res = parsePassengers(text, { flightDate: DEFAULT_FLIGHT_DATE, today: DEFAULT_TODAY, useCrf: true });
+    const res = parsePassengersNeural(text, { flightDate: DEFAULT_FLIGHT_DATE, today: DEFAULT_TODAY });
     return { res, ms: Math.max(0.01, nowMs() - t2) };
   }, [text, mode]);
 
-  const activeV2 = mode === 'hybrid' ? activeHybrid : activeCrf;
+  const activeV2 = mode === 'hybrid' ? activeHybrid : activeNeural;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -80,7 +81,7 @@ function DemoScreen() {
           <View>
             <Text style={styles.appTitle}>PassengerNER Demo</Text>
             <Text style={styles.appSubtitle}>
-              Offline · 0 KB native · CRF {(CRF_MODEL_META.rawBytes / 1024).toFixed(1)} KB
+              Offline · 0 KB native · Neural {(NEURAL_MODEL_META.rawBytes / 1024).toFixed(0)} KB INT8
             </Text>
           </View>
           <View style={styles.topTabs}>
@@ -177,8 +178,8 @@ function DemoScreen() {
               <View style={styles.modeBar}>
                 {(
                   [
-                    ['hybrid', 'Hybrid v0.5'],
-                    ['crf', `CRF ${(CRF_MODEL_META.rawBytes / 1024).toFixed(0)}KB`],
+                    ['hybrid', 'Rule v0.5'],
+                    ['neural', 'Neural AI'],
                     ['legacy', 'Legacy cũ'],
                     ['compare', 'So sánh'],
                   ] as const
@@ -199,11 +200,11 @@ function DemoScreen() {
               </View>
 
               {/* Results */}
-              {mode === 'compare' && activeLegacy && activeHybrid && activeCrf ? (
+              {mode === 'compare' && activeLegacy && activeHybrid && activeNeural ? (
                 <CompareView
                   legacy={activeLegacy}
                   hybrid={activeHybrid}
-                  crf={activeCrf}
+                  crf={activeNeural}
                 />
               ) : mode === 'legacy' && activeLegacy ? (
                 <View style={styles.resultsWrap}>
@@ -246,7 +247,7 @@ function DemoScreen() {
                       {activeV2.res.passengers.filter(p => p.needsReview).length} cần kiểm tra
                     </Text>
                     <Text style={styles.latencyBadge}>
-                      {activeV2.ms.toFixed(2)} ms ({mode === 'crf' ? 'Hybrid+CRF' : 'Hybrid'})
+                      {activeV2.ms.toFixed(2)} ms ({mode === 'neural' ? 'HierSepCNN' : 'Rule v0.5'})
                     </Text>
                   </View>
 

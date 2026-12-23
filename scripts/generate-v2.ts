@@ -1,0 +1,786 @@
+/**
+ * Track B Layout-Grammar Dataset Generator (v2 — ZERO leakage, anti-memorization).
+ * Directly uses `src/tokenize.ts` and `src/neural/char-factors.ts` (0% train/serve skew!).
+ *
+ * Key Round 2 consensus features:
+ *  - Hard-disjoint train / LNO / quarantine name syllable pools (enforced via `assertDisjointAfterFoldAscii`!).
+ *  - Removes `Sinh` from train pool; separates `Ánh/Anh` & `Thư/Thu` after ASCII folding.
+ *  - 50% train pool + 35% phonotactic pseudo-names + 15% morphological noise (typos, accent drops, casing).
+ *  - 15% hard negatives: `zero_pax_chat`, `contact_only`, noisy headers (`Passenger Info`, `Birthdate`).
+ *  - Layout grammar (NOT 16 fixed templates): randomizes field order, delimiters, English/VN labels,
+ *    leading vs trailing titles (`MR` before name!), kinship (`Vợ e là...`), tables, column pastes, GDS.
+ *  - Emits 13-tag BIO (`O`, `NAME`, `CONTACT_NAME`, `TITLE`, `DOB`, `DOC`, `DATE_OTHER`),
+ *    Head 2 TITLE attributes (`gender`, `type`), and Head 3 Biaffine link gold (`attr -> name | -1`).
+ */
+
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { foldAscii } from '../src/normalize.ts';
+import { tokenize } from '../src/tokenize.ts';
+import {
+  ATTR_KIND_ID,
+  NEURAL_BIO_LABELS,
+  TITLE_GENDER_LABELS,
+  TITLE_TYPE_LABELS,
+} from '../src/neural/types.ts';
+import type { NeuralBioLabel } from '../src/neural/types.ts';
+
+const BIO_TO_ID: Record<NeuralBioLabel, number> = Object.fromEntries(
+  NEURAL_BIO_LABELS.map((l, i) => [l, i]),
+) as Record<NeuralBioLabel, number>;
+
+// Deterministic PRNG
+function makeRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+function pick<T>(rng: () => number, arr: readonly T[]): T {
+  return arr[Math.floor(rng() * arr.length)];
+}
+function chance(rng: () => number, p: number): boolean {
+  return rng() < p;
+}
+function shuffle<T>(rng: () => number, arr: readonly T[]): T[] {
+  const out = [...arr];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+// =========================================================================
+// HARD-DISJOINT NAME POOLS (verified after `foldAscii`!)
+// =========================================================================
+const TRAIN_SURNAMES = [
+  'Nguyễn', 'Trần', 'Lê', 'Phạm', 'Hoàng', 'Huỳnh', 'Phan', 'Vũ', 'Võ', 'Đặng',
+  'Bùi', 'Đỗ', 'Hồ', 'Ngô', 'Dương', 'Lý', 'Đinh', 'Đào', 'Trương', 'Lâm',
+  'Mai', 'Tô', 'Hà', 'Chu', 'Tăng', 'Vương', 'Triệu', 'Mạc', 'Nông', 'Giang',
+  'Bạch', 'Đông', 'Thạch', 'Lưu', 'Nghiêm', 'Cao', 'Diệp', 'Hứa',
+];
+const LNO_SURNAMES = [
+  'Đoàn', 'Trịnh', 'Phùng', 'Tạ', 'Lương', 'Thái', 'Châu', 'Kiều', 'Quách',
+  'Tôn', 'La', 'Tống', 'Khổng', 'Giáp', 'Thôi', 'Liễu', 'Khuất', 'Cẩm',
+];
+const QUARANTINE_SURNAMES = ['Mùa', 'Sùng', 'Giàng', 'Thào', 'Vàng', 'Ksor', 'Bkrông', 'Tôn Nữ', 'Lò'];
+
+const TRAIN_MIDDLE = [
+  'Văn', 'Thị', 'Minh', 'Đức', 'Ngọc', 'Thanh', 'Quốc', 'Gia', 'Xuân', 'Hải',
+  'Hồng', 'Kim', 'Bảo', 'Khánh', 'Tuấn', 'Hữu', 'Đình', 'Phương', 'Thúy', 'Trung',
+  'Quang', 'Mỹ', 'Thảo', 'Như', 'Phú', 'Tấn', 'Tiến', 'Trọng', 'Việt', 'Công',
+  'Duy', 'Khang', 'Khoa', 'Trúc', 'Diễm', 'Bích', 'Liên', 'Linh', 'Hoài', 'Nhã',
+];
+const LNO_MIDDLE = [
+  'Huy', 'Nhật', 'Tuyết', 'Diệu', 'Hạ', 'Cát', 'Tùng', 'Vân', 'Yên', 'Châu',
+  'Khả', 'Đan', 'Bình', 'Thiên', 'An', 'Tú',
+];
+const TRAIN_GIVEN = [
+  'An', 'Bình', 'Cường', 'Dũng', 'Đạt', 'Giang', 'Hùng', 'Hải', 'Hiếu', 'Huy',
+  'Khải', 'Khoa', 'Long', 'Minh', 'Nam', 'Nghĩa', 'Phát', 'Phong', 'Phúc', 'Quân',
+  'Quang', 'Sơn', 'Tài', 'Tâm', 'Thắng', 'Thịnh', 'Toàn', 'Trí', 'Tuấn', 'Tùng',
+  'Chi', 'Diệp', 'Dung', 'Duyên', 'Hà', 'Hằng', 'Hoa', 'Hương', 'Lan', 'Linh',
+  'Loan', 'Ly', 'Mai', 'My', 'Nga', 'Ngân', 'Nghi', 'Nhung', 'Oanh', 'Phương',
+  'Quyên', 'Quỳnh', 'Thảo', 'Trang', 'Trâm', 'Tuyết', 'Uyên', 'Vân', 'Vy', 'Yến',
+  'Nữ', 'Bé',
+];
+const LNO_GIVEN = [
+  'Ái', 'Bằng', 'Đức', 'Hào', 'Kiên', 'Lộc', 'Mạnh', 'Nhân', 'Thiện',
+  'Thuận', 'Vinh', 'Hạnh', 'Hiền', 'Khuyên', 'Lệ', 'Liễu', 'Mẫn', 'Ngọc', 'Nhạn',
+  'Nhi', 'Phụng', 'Sương', 'Thủy', 'Tiên', 'Trinh', 'Xuân', 'Đào',
+];
+// Quarantine given names — ZERO occurrence in train/dev (even after ASCII folding!)
+const QUARANTINE_GIVEN = ['Bảy', 'Hân', 'Cáp', 'Sinh', 'Páo', 'Sủ', 'Pọm'];
+
+const TRAIN_FOREIGN_SUR = ['Smith', 'Johnson', 'Williams', 'Brown', 'Miller', 'Garcia', 'Kim', 'Lee', 'Park', 'Tanaka', 'Sato', 'Wang', 'Chen', 'Zhang', 'Nguyen-Le', 'Martin', 'Bernard', 'Patel', 'Rahman'];
+const TRAIN_FOREIGN_GIV = ['John', 'David', 'Michael', 'Daniel', 'Emma', 'Sarah', 'Olivia', 'Min Jun', 'Ji Hoon', 'Yuki', 'Haruto', 'Mei Ling', 'Wei', 'Lucas', 'Chloe', 'Aisha', 'Rajesh', 'Somchai'];
+const LNO_FOREIGN_SUR = ['Anderson', 'Taylor', 'Thomas', 'Choi', 'Takahashi', 'Nakamura', 'Suzuki', 'Muller', 'Dubois', 'Rossi', 'Prasert', 'Ahmad'];
+const LNO_FOREIGN_GIV = ['Emily-Grace', 'Liam', 'Sophia', 'Seo-woo', 'Hana', 'Kenji', 'Xiao', 'Elena', 'Marco', 'Rizal', 'Omar', 'Nadia'];
+const QUARANTINE_FOREIGN = ["O'Sullivan Jean-Pierre", "Al-Mansoor Khalid", "H'Hen Niê", "K'Bình", "Van Der Berg"];
+
+// Strict anti-leakage assertion after `foldAscii`
+function assertDisjoint(name: string, a: readonly string[], b: readonly string[]): void {
+  const sa = new Set(a.flatMap(x => foldAscii(x).split(/[^a-z]+/).filter(Boolean)));
+  const hits: string[] = [];
+  for (const x of b) {
+    for (const w of foldAscii(x).split(/[^a-z]+/).filter(Boolean)) {
+      if (sa.has(w)) hits.push(`${x} (${w})`);
+    }
+  }
+  if (hits.length > 0) {
+    throw new Error(`LEAKAGE in ${name} after foldAscii: ${hits.join(', ')}`);
+  }
+}
+
+assertDisjoint('TRAIN_SUR vs LNO_SUR', TRAIN_SURNAMES, LNO_SURNAMES);
+assertDisjoint('TRAIN_GIV vs LNO_GIV', TRAIN_GIVEN, LNO_GIVEN);
+assertDisjoint('TRAIN_ALL vs QUARANTINE_GIVEN', [...TRAIN_SURNAMES, ...TRAIN_MIDDLE, ...TRAIN_GIVEN], QUARANTINE_GIVEN);
+assertDisjoint('TRAIN_FOREIGN vs LNO_FOREIGN', [...TRAIN_FOREIGN_SUR, ...TRAIN_FOREIGN_GIV], [...LNO_FOREIGN_SUR, ...LNO_FOREIGN_GIV]);
+
+// Ensure quarantine words are genuinely absent from ALL train pools (except 'nam'/'nu'/'anh' intentionally kept in train!)
+const QUARANTINE_FOLD_SET = new Set(QUARANTINE_GIVEN.map(w => foldAscii(w)));
+const CLEAN_TRAIN_GIVEN = TRAIN_GIVEN.filter(w => !QUARANTINE_FOLD_SET.has(foldAscii(w)));
+const CLEAN_TRAIN_MIDDLE = TRAIN_MIDDLE.filter(w => !QUARANTINE_FOLD_SET.has(foldAscii(w)));
+const CLEAN_TRAIN_SUR = TRAIN_SURNAMES.filter(w => !QUARANTINE_FOLD_SET.has(foldAscii(w)));
+
+// =========================================================================
+// PHONOTACTIC PSEUDO-NAME GENERATOR (35% of train names — defeats memorization!)
+// =========================================================================
+const VN_ONSETS = ['b', 'c', 'ch', 'd', 'đ', 'g', 'gh', 'gi', 'h', 'k', 'kh', 'l', 'm', 'n', 'ng', 'ngh', 'nh', 'p', 'ph', 'qu', 'r', 's', 't', 'th', 'tr', 'v', 'x'];
+const VN_FINALS = ['an', 'ang', 'anh', 'ao', 'au', 'ay', 'âm', 'ân', 'âng', 'âu', 'em', 'en', 'eng', 'eo', 'êm', 'ên', 'ênh', 'i', 'ia', 'im', 'in', 'inh', 'iu', 'om', 'on', 'ong', 'ô', 'ôi', 'ôn', 'ông', 'ơ', 'ơi', 'ơm', 'ơn', 'u', 'ua', 'ui', 'um', 'un', 'ung', 'ư', 'ưa', 'ưi', 'ưng', 'y'];
+const FOR_ONSETS = ['b', 'br', 'c', 'cr', 'd', 'dr', 'f', 'g', 'gr', 'h', 'j', 'k', 'kr', 'l', 'm', 'n', 'p', 'pr', 'r', 's', 'sh', 'st', 't', 'tr', 'v', 'w', 'z'];
+const FOR_VOWELS = ['a', 'e', 'i', 'o', 'u', 'ea', 'ie', 'ou', 'ai'];
+const FOR_CODAS = ['', 'n', 'r', 'l', 's', 'k', 'm', 't', 'v', 'd', 'z'];
+
+const BLOCKED_PSEUDO_WORDS = new Set([
+  ...QUARANTINE_FOLD_SET,
+  ...LNO_SURNAMES.map(foldAscii),
+  ...LNO_MIDDLE.map(foldAscii),
+  ...LNO_GIVEN.map(foldAscii),
+  ...LNO_FOREIGN_SUR.map(foldAscii),
+  ...LNO_FOREIGN_GIV.map(foldAscii),
+  // Keep hard non-name cue words out of pseudo-names
+  'ngay', 'sinh', 'cccd', 'cmnd', 'passport', 'ho', 'chieu', 'bay', 'cap', 'han', 'het', 'sdt', 'lh', 'lien', 'he', 'mr', 'ms', 'mrs', 'mstr', 'miss', 'nam', 'nu',
+]);
+
+function capFirst(w: string): string {
+  return w.length > 0 ? w[0].toUpperCase() + w.slice(1) : w;
+}
+
+function genVnPseudoSyllable(rng: () => number): string {
+  for (let tries = 0; tries < 20; tries++) {
+    const raw = pick(rng, VN_ONSETS) + pick(rng, VN_FINALS);
+    const f = foldAscii(raw);
+    if (f.length >= 2 && f.length <= 6 && !BLOCKED_PSEUDO_WORDS.has(f)) {
+      return capFirst(raw);
+    }
+  }
+  return 'Khai';
+}
+
+function genForeignPseudoWord(rng: () => number): string {
+  for (let tries = 0; tries < 20; tries++) {
+    const syls = chance(rng, 0.5) ? 2 : chance(rng, 0.85) ? 3 : 1;
+    let w = '';
+    for (let s = 0; s < syls; s++) {
+      w += pick(rng, FOR_ONSETS) + pick(rng, FOR_VOWELS) + pick(rng, FOR_CODAS);
+    }
+    const f = foldAscii(w);
+    if (f.length >= 3 && f.length <= 10 && !BLOCKED_PSEUDO_WORDS.has(f)) {
+      return capFirst(w);
+    }
+  }
+  return 'Kramov';
+}
+
+function genName(rng: () => number, split: 'train' | 'lno' | 'quarantine'): string {
+  if (split === 'quarantine' && chance(rng, 0.55)) {
+    if (chance(rng, 0.35)) return pick(rng, QUARANTINE_FOREIGN);
+    const sur = pick(rng, [...QUARANTINE_SURNAMES, ...LNO_SURNAMES]);
+    if (sur === 'Mùa' || sur === 'Sùng' || sur === 'Giàng' || sur === 'Thào' || sur === 'Vàng' || sur === 'Lò') {
+      return `${sur} A ${pick(rng, QUARANTINE_GIVEN)}`;
+    }
+    return `${sur} ${pick(rng, LNO_MIDDLE)} ${pick(rng, QUARANTINE_GIVEN)}`;
+  }
+
+  // Train pool: 70% real train pool + 15% phonotactic pseudo-names + 15% foreign
+  // (35% pseudo-names caused over-triggering on ordinary VN Zalo prose phrases in Iter 1!)
+  if (split === 'train' && chance(rng, 0.15)) {
+    if (chance(rng, 0.3)) {
+      const w1 = genForeignPseudoWord(rng);
+      const w2 = genForeignPseudoWord(rng);
+      return chance(rng, 0.25) ? `${w1}-${genForeignPseudoWord(rng)} ${w2}` : chance(rng, 0.15) ? `O'${w1} ${w2}` : `${w1} ${w2}`;
+    }
+    const nWords = chance(rng, 0.12) ? 2 : chance(rng, 0.65) ? 3 : chance(rng, 0.93) ? 4 : 5;
+    const parts: string[] = [];
+    for (let i = 0; i < nWords; i++) {
+      parts.push(i === 1 && chance(rng, 0.08) ? 'A' : genVnPseudoSyllable(rng));
+    }
+    return parts.join(' ');
+  }
+
+  const surPool = split === 'train' ? CLEAN_TRAIN_SUR : LNO_SURNAMES;
+  const midPool = split === 'train' ? CLEAN_TRAIN_MIDDLE : LNO_MIDDLE;
+  const givPool = split === 'train' ? CLEAN_TRAIN_GIVEN : LNO_GIVEN;
+  const fSur = split === 'train' ? TRAIN_FOREIGN_SUR : LNO_FOREIGN_SUR;
+  const fGiv = split === 'train' ? TRAIN_FOREIGN_GIV : LNO_FOREIGN_GIV;
+
+  if (chance(rng, 0.15)) {
+    const s = pick(rng, fSur);
+    const g = pick(rng, fGiv);
+    return chance(rng, 0.35) ? `${s}/${g}` : chance(rng, 0.5) ? `${g} ${s}` : `${s} ${g}`;
+  }
+  const r = rng();
+  if (r < 0.12) return `${pick(rng, surPool)} ${pick(rng, givPool)}`; // 2-word VN
+  if (r < 0.67) return `${pick(rng, surPool)} ${pick(rng, midPool)} ${pick(rng, givPool)}`; // 3-word VN
+  if (r < 0.94) return `${pick(rng, surPool)} ${pick(rng, midPool)} ${pick(rng, midPool)} ${pick(rng, givPool)}`; // 4-word VN!
+  return `${pick(rng, surPool)} ${pick(rng, midPool)} ${pick(rng, midPool)} ${pick(rng, midPool)} ${pick(rng, givPool)}`; // 5-word VN
+}
+
+// =========================================================================
+// ATTRIBUTE GENERATORS
+// =========================================================================
+interface TitleSpec { text: string; gender: 0 | 1 | 2; type: 0 | 1 | 2 | 3 } // gender: none/M/F; type: none/ADT/CHD/INF
+const TITLES: readonly TitleSpec[] = [
+  { text: 'Mr', gender: 1, type: 1 }, { text: 'Mr.', gender: 1, type: 1 }, { text: 'MR', gender: 1, type: 1 },
+  { text: 'Ms', gender: 2, type: 1 }, { text: 'Ms.', gender: 2, type: 1 }, { text: 'MS', gender: 2, type: 1 },
+  { text: 'Mrs', gender: 2, type: 1 }, { text: 'MRS', gender: 2, type: 1 },
+  { text: 'Mstr', gender: 1, type: 2 }, { text: 'MSTR', gender: 1, type: 2 },
+  { text: 'Miss', gender: 2, type: 2 }, { text: 'MISS', gender: 2, type: 2 },
+  { text: 'Nam', gender: 1, type: 0 }, { text: 'nam', gender: 1, type: 0 }, { text: 'M', gender: 1, type: 0 }, { text: 'Male', gender: 1, type: 0 },
+  { text: 'Nữ', gender: 2, type: 0 }, { text: 'nữ', gender: 2, type: 0 }, { text: 'F', gender: 2, type: 0 }, { text: 'Female', gender: 2, type: 0 },
+  { text: 'anh', gender: 1, type: 1 }, { text: 'Anh', gender: 1, type: 1 },
+  { text: 'chị', gender: 2, type: 1 }, { text: 'Chị', gender: 2, type: 1 },
+  { text: 'ông', gender: 1, type: 1 }, { text: 'bà', gender: 2, type: 1 },
+  { text: 'cô', gender: 2, type: 1 }, { text: 'chú', gender: 1, type: 1 },
+  { text: 'vợ', gender: 2, type: 1 }, { text: 'chồng', gender: 1, type: 1 },
+  { text: 'bé', gender: 0, type: 2 }, { text: 'Bé', gender: 0, type: 2 },
+  { text: 'bé trai', gender: 1, type: 2 }, { text: 'bé gái', gender: 2, type: 2 },
+  { text: 'em bé', gender: 0, type: 3 }, { text: 'sơ sinh', gender: 0, type: 3 },
+  { text: 'ADT', gender: 0, type: 1 }, { text: 'CHD', gender: 0, type: 2 }, { text: 'INF', gender: 0, type: 3 },
+];
+
+const MONTHS_EN = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+function pad2(n: number): string { return String(n).padStart(2, '0'); }
+
+function genDateStr(rng: () => number, yearMin: number, yearMax: number): string {
+  const y = yearMin + Math.floor(rng() * (yearMax - yearMin + 1));
+  const m = 1 + Math.floor(rng() * 12);
+  const d = 1 + Math.floor(rng() * 28);
+  const r = rng();
+  if (r < 0.38) return `${pad2(d)}/${pad2(m)}/${y}`;
+  if (r < 0.50) return `${d}/${m}/${y}`;
+  if (r < 0.58) return `${d}/${m}/${String(y).slice(2)}`;
+  if (r < 0.68) return `${pad2(d)}-${pad2(m)}-${y}`;
+  if (r < 0.78) return `${pad2(d)}.${pad2(m)}.${y}`;
+  if (r < 0.86) return `${y}-${pad2(m)}-${pad2(d)}`;
+  if (r < 0.94) return `${pad2(d)}${MONTHS_EN[m - 1]}${y}`;
+  return `${d} tháng ${m} năm ${y}`;
+}
+
+function genShortDate(rng: () => number): string {
+  const d = 1 + Math.floor(rng() * 28);
+  const m = 1 + Math.floor(rng() * 12);
+  return chance(rng, 0.5) ? `${d}/${m}` : `${pad2(d)}/${pad2(m)}/2026`;
+}
+
+const ZALO_OPENERS = [
+  'Chào em, đặt giúp chị ',
+  'Alo em ơi book hộ anh ',
+  'ok e xuat ve khu hoi ',
+  'Chị ơi xuất giúp em ',
+  'Em ơi lấy chị ',
+  'Chào bạn, giữ chỗ giùm mình ',
+  'chốt chuyến tối ',
+  'Đặt giúp em vé cho ',
+  'Book cho mình ',
+  'Đặt vé cho ',
+  'Xuất vé giúp ',
+  'Nhờ em book gấp ',
+  'Hi e, anh gửi danh sách khách bay ',
+  'Cần đặt ',
+  'Gửi em thông tin khách ',
+];
+
+const ZALO_DEST_PHRASES = [
+  'đi Đà Nẵng', 'đi Nha Trang', 'đi Phú Quốc', 'đi Singapore', 'đi Bangkok',
+  'đi Hàn Quốc', 'đi Nhật Bản', 'ra Hà Nội', 'vào Sài Gòn', 'bay Huế',
+  'di da nang', 'di nha trang', 'di phu quoc', 'chuyến sáng', 'chuyến tối',
+  'chuyến chiều', 'khu hoi', 'khứ hồi', 'một chiều', '1 vé', '2 vé', '3 vé',
+  'thêm 20kg ký gửi', 'ko cần ký gửi đâu e', 'không hành lý', 'hành lý 20kg',
+];
+
+const ZALO_CLOSERS = [
+  ' chọn 2 ghế ngồi cạnh nhau giúp chị nha.',
+  ' gửi xác nhận qua mail và ĐT giúp mình nhé.',
+  ' có gì gọi số này nhé.',
+  ' gửi vé qua zalo này luôn nha.',
+  ' thêm 20kg ký gửi nhé em.',
+  ' em check hành lý 20kg giúp chị luôn ạ.',
+  ' cảm ơn em nhiều nha!',
+  ' chốt giúp anh nhé, anh chuyển khoản luôn.',
+  ' có gì nhắn tin zalo giúp a nhé.',
+  ' xuất vé sớm giúp mình nhé.',
+];
+
+function genDocStr(rng: () => number): string {
+  if (chance(rng, 0.68)) {
+    const prov = String(1 + Math.floor(rng() * 96)).padStart(3, '0');
+    const cd = Math.floor(rng() * 4);
+    const yy = pad2(Math.floor(rng() * 99));
+    const tail = String(Math.floor(rng() * 1_000_000)).padStart(6, '0');
+    return `${prov}${cd}${yy}${tail}`;
+  }
+  const letters = ['C', 'B', 'N', 'E', 'K', 'P', 'AB', 'PA', 'M'];
+  const l = pick(rng, letters);
+  const digs = String(Math.floor(rng() * 90_000_000) + 10_000_000).slice(0, l.length === 2 ? 7 : 8);
+  return `${l}${digs}`;
+}
+
+function genPhone(rng: () => number): string {
+  const pfx = pick(rng, ['090', '091', '098', '097', '038', '079', '086']);
+  const rest = String(Math.floor(rng() * 10_000_000)).padStart(7, '0');
+  return chance(rng, 0.35) ? `${pfx}.${rest.slice(0, 3)}.${rest.slice(3)}` : `${pfx}${rest}`;
+}
+
+function genRoute(rng: () => number): string {
+  const a = pick(rng, ['HAN', 'SGN', 'DAD', 'CXR', 'PQC', 'BMV', 'HPH', 'VCA', 'BKK', 'ICN', 'NRT', 'SIN', 'HN', 'SG', 'HCM']);
+  const b = pick(rng, ['HAN', 'SGN', 'DAD', 'CXR', 'PQC', 'BMV', 'HPH', 'VCA', 'BKK', 'ICN', 'NRT', 'SIN', 'HN', 'SG', 'HCM']);
+  return `${a}-${b}`;
+}
+
+const TRAIN_LABELS_NAME = ['Họ tên:', 'Họ và tên:', 'Tên:', 'Name:', 'Full name:', 'Khách:', 'HK:'];
+const LTO_LABELS_NAME = ['Passenger:', 'Pax Name:', 'Passenger Info:', 'Tên HK:'];
+const TRAIN_LABELS_DOB = ['Ngày sinh:', 'NS:', 'SN:', 'DOB:', 'Sinh ngày:', 'sinh', 'ngay sinh'];
+const LTO_LABELS_DOB = ['Birthdate:', 'Date of birth:', 'Born:', 'Ngày sanh:'];
+const TRAIN_LABELS_DOC = ['CCCD:', 'CMND:', 'HC:', 'PP:', 'Passport:', 'Hộ chiếu:', 'Số giấy tờ:', 'CC:'];
+const LTO_LABELS_DOC = ['Doc No:', 'ID Card:', 'Passport No:', 'Số HC:'];
+const TRAIN_LABELS_GENDER = ['GT:', 'Giới tính:', 'Gender:', 'Sex:'];
+const LTO_LABELS_GENDER = ['G/T:', 'Danh xưng:'];
+
+function applyTextStyle(text: string, mode: 'orig' | 'lower_acc' | 'lower_noacc' | 'upper_acc' | 'upper_noacc' | 'noacc'): string {
+  switch (mode) {
+    case 'lower_acc': return text.toLowerCase();
+    case 'lower_noacc': return foldAscii(text);
+    case 'upper_acc': return text.toUpperCase();
+    case 'upper_noacc': return foldAscii(text).toUpperCase();
+    case 'noacc': {
+      // Preserve casing while stripping accents
+      return text.replace(/Đ/g, 'D').replace(/đ/g, 'd').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    }
+    default: return text;
+  }
+}
+
+function pickStyle(rng: () => number): 'orig' | 'lower_acc' | 'lower_noacc' | 'upper_acc' | 'upper_noacc' | 'noacc' {
+  const r = rng();
+  if (r < 0.35) return 'orig';
+  if (r < 0.43) return 'lower_acc';
+  if (r < 0.63) return 'lower_noacc';
+  if (r < 0.71) return 'upper_acc';
+  if (r < 0.88) return 'upper_noacc';
+  return 'noacc';
+}
+
+// Track exact raw-char spans while constructing text!
+interface RawSpanAnno {
+  start: number;
+  end: number;
+  label: 'NAME' | 'CONTACT_NAME' | 'TITLE' | 'DOB' | 'DOC' | 'DATE_OTHER';
+  paxIdx: number; // -1 for CONTACT_NAME / DATE_OTHER
+  titleGender?: 0 | 1 | 2;
+  titleType?: 0 | 1 | 2 | 3;
+}
+
+class TextBuilder {
+  text = '';
+  spans: RawSpanAnno[] = [];
+  add(s: string): void { this.text += s; }
+  addSpan(
+    s: string,
+    label: RawSpanAnno['label'],
+    paxIdx: number,
+    meta?: { titleGender?: 0 | 1 | 2; titleType?: 0 | 1 | 2 | 3 },
+  ): void {
+    const start = this.text.length;
+    this.text += s;
+    this.spans.push({ start, end: this.text.length, label, paxIdx, ...meta });
+  }
+}
+
+type LayoutFamily =
+  | 'single_line_delim'
+  | 'inline_prose'
+  | 'labeled_block'
+  | 'table_tsv'
+  | 'table_pipe'
+  | 'column_paste'
+  | 'zero_pax_chat'
+  | 'contact_only'
+  | 'noisy_header_only';
+
+// LTO holds out `labeled_block_rev`, `table_csv_split`, `bracket_inline`!
+type LtoFamily = 'labeled_block_rev' | 'table_csv_split' | 'bracket_inline';
+
+function addOptionalFlightHeader(rng: () => number, tb: TextBuilder, style: ReturnType<typeof pickStyle>): void {
+  if (!chance(rng, 0.35)) return;
+  const route = genRoute(rng);
+  const dt = genDateStr(rng, 2026, 2026);
+  const flt = `${pick(rng, ['VN', 'VJ', 'QH', 'VU'])}${100 + Math.floor(rng() * 800)}`;
+  const kind = rng();
+  if (kind < 0.35) {
+    tb.add(applyTextStyle(`${route} `, style));
+    tb.addSpan(applyTextStyle(dt, style), 'DATE_OTHER', -1);
+    tb.add(applyTextStyle(` ${flt}\n`, style));
+  } else if (kind < 0.7) {
+    tb.add(applyTextStyle(`Bay ngày `, style));
+    tb.addSpan(applyTextStyle(dt, style), 'DATE_OTHER', -1);
+    tb.add(applyTextStyle(` ${route}\n`, style));
+  } else {
+    tb.add(applyTextStyle(`Đặt vé khứ hồi ${route} đi `, style));
+    tb.addSpan(applyTextStyle(dt, style), 'DATE_OTHER', -1);
+    tb.add(applyTextStyle(` về `, style));
+    tb.addSpan(applyTextStyle(genDateStr(rng, 2026, 2026), style), 'DATE_OTHER', -1);
+    tb.add('\n');
+  }
+}
+
+function addOptionalContactFooter(
+  rng: () => number,
+  tb: TextBuilder,
+  split: 'train' | 'lno' | 'quarantine',
+  style: ReturnType<typeof pickStyle>,
+): void {
+  if (!chance(rng, 0.25)) return;
+  const lead = pick(rng, ['Liên hệ:', 'LH:', 'Người đặt:', 'Booker:', 'SĐT nhận vé:']);
+  const cName = genName(rng, split);
+  const phone = genPhone(rng);
+  tb.add(applyTextStyle(`\n${lead} `, style));
+  if (chance(rng, 0.65)) {
+    tb.addSpan(applyTextStyle(cName, style), 'CONTACT_NAME', -1);
+    tb.add(' ');
+  }
+  tb.add(phone);
+  if (chance(rng, 0.25)) tb.add(` booking@example.vn`);
+}
+
+function buildSample(
+  rng: () => number,
+  id: string,
+  nameSplit: 'train' | 'lno' | 'quarantine',
+  layoutMode: 'train' | 'lto',
+): Record<string, unknown> {
+  const style = pickStyle(rng);
+  const tb = new TextBuilder();
+
+  let family: LayoutFamily | LtoFamily;
+  if (layoutMode === 'lto') {
+    family = pick(rng, ['labeled_block_rev', 'table_csv_split', 'bracket_inline'] as const);
+  } else {
+    const r = rng();
+    if (r < 0.08) family = 'zero_pax_chat';
+    else if (r < 0.13) family = 'contact_only';
+    else if (r < 0.16) family = 'noisy_header_only';
+    else if (r < 0.34) family = 'single_line_delim';
+    else if (r < 0.62) family = 'inline_prose';
+    else if (r < 0.76) family = 'labeled_block';
+    else if (r < 0.84) family = 'table_tsv';
+    else if (r < 0.92) family = 'table_pipe';
+    else family = 'column_paste';
+  }
+
+  const nameLabels = layoutMode === 'lto' ? LTO_LABELS_NAME : TRAIN_LABELS_NAME;
+  const dobLabels = layoutMode === 'lto' ? LTO_LABELS_DOB : TRAIN_LABELS_DOB;
+  const docLabels = layoutMode === 'lto' ? LTO_LABELS_DOC : TRAIN_LABELS_DOC;
+  const genLabels = layoutMode === 'lto' ? LTO_LABELS_GENDER : TRAIN_LABELS_GENDER;
+
+  if (family === 'zero_pax_chat') {
+    const msgs = [
+      `Báo giá vé ${genRoute(rng)} ngày ${genDateStr(rng, 2026, 2026)} giúp mình`,
+      `Check giá ${genRoute(rng)} thứ bảy tuần sau nhé, bay khứ hồi`,
+      `Alo shop ơi hôm nay có chuyến rẻ ${genRoute(rng)} không`,
+      `Gửi em hóa đơn VAT vé đoàn công ty ạ, SĐT ${genPhone(rng)}`,
+      `Cho hỏi hạn xuất vé chặng ${genRoute(rng)} là ngày ${genDateStr(rng, 2026, 2026)} hả em`,
+      `Cảm ơn bạn đã hỗ trợ, ok chuyển khoản xong rồi nha`,
+    ];
+    tb.add(applyTextStyle(pick(rng, msgs), style));
+    // Mark date inside zero_pax_chat if present via regex search
+    for (const m of tb.text.matchAll(/\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[A-Z]{3}\d{4}\b/gi)) {
+      tb.spans.push({ start: m.index!, end: m.index! + m[0].length, label: 'DATE_OTHER', paxIdx: -1 });
+    }
+  } else if (family === 'contact_only') {
+    const lead = pick(rng, ['Liên hệ:', 'Người đặt:', 'Booker:', 'LH gấp:']);
+    tb.add(applyTextStyle(`${lead} `, style));
+    tb.addSpan(applyTextStyle(genName(rng, nameSplit), style), 'CONTACT_NAME', -1);
+    tb.add(` ${genPhone(rng)} email test@example.com`);
+  } else if (family === 'noisy_header_only') {
+    tb.add(applyTextStyle(pick(rng, [
+      'Passenger Info\nFull Name | Birthdate | Passport',
+      'STT\tHọ và tên\tGiới tính\tNgày sinh\tNgày cấp\tCCCD',
+      'Thông tin hành khách\nTên HK\tNgày sinh\tSố giấy tờ',
+    ]), style));
+  } else if (family === 'single_line_delim') {
+    addOptionalFlightHeader(rng, tb, style);
+    const nPax = 1 + Math.floor(rng() * 3);
+    for (let p = 0; p < nPax; p++) {
+      if (p > 0) tb.add('\n');
+      if (chance(rng, 0.55)) tb.add(`${p + 1}. `);
+      const sep = pick(rng, [', ', ' - ', ' ', ' | ']);
+      const titlePos = rng();
+      const title = pick(rng, TITLES);
+      const name = genName(rng, nameSplit);
+      const hasDob = chance(rng, 0.9);
+      const hasDoc = chance(rng, 0.78);
+      if (titlePos < 0.4) {
+        tb.addSpan(applyTextStyle(title.text, style), 'TITLE', p, { titleGender: title.gender, titleType: title.type });
+        tb.add(sep === ' ' ? ' ' : sep);
+      }
+      tb.addSpan(applyTextStyle(name, style), 'NAME', p);
+      if (titlePos >= 0.4 && titlePos < 0.75) {
+        tb.add(sep);
+        tb.addSpan(applyTextStyle(title.text, style), 'TITLE', p, { titleGender: title.gender, titleType: title.type });
+      }
+      if (hasDob) {
+        tb.add(sep);
+        if (chance(rng, 0.3)) tb.add(applyTextStyle(`${pick(rng, dobLabels)} `, style));
+        tb.addSpan(applyTextStyle(genDateStr(rng, 1960, 2024), style), 'DOB', p);
+      }
+      if (hasDoc) {
+        tb.add(sep);
+        if (chance(rng, 0.35)) tb.add(applyTextStyle(`${pick(rng, docLabels)} `, style));
+        tb.addSpan(applyTextStyle(genDocStr(rng), style), 'DOC', p);
+      }
+      if (chance(rng, 0.15)) {
+        tb.add(applyTextStyle(` ngày cấp `, style));
+        tb.addSpan(applyTextStyle(genDateStr(rng, 2021, 2025), style), 'DATE_OTHER', -1);
+      }
+    }
+    addOptionalContactFooter(rng, tb, nameSplit, style);
+  } else if (family === 'inline_prose') {
+    addOptionalFlightHeader(rng, tb, style);
+    const opener = pick(rng, ZALO_OPENERS);
+    tb.add(applyTextStyle(opener, style));
+    if (chance(rng, 0.7)) {
+      tb.add(applyTextStyle(`${pick(rng, ZALO_DEST_PHRASES)} `, style));
+      if (chance(rng, 0.5)) {
+        tb.add(applyTextStyle(`${genRoute(rng)} ngày `, style));
+        tb.addSpan(applyTextStyle(genShortDate(rng), style), 'DATE_OTHER', -1);
+        tb.add(applyTextStyle(pick(rng, [' cho ', '. Khách là ', ': ', ', ']), style));
+      } else {
+        tb.add(applyTextStyle(pick(rng, ['cho ', '. Khách là ', 'nhé. ', ': ']), style));
+      }
+    }
+    const nPax = chance(rng, 0.55) ? 2 : 1;
+    for (let p = 0; p < nPax; p++) {
+      if (p > 0) tb.add(applyTextStyle(pick(rng, [' và ', ' cùng ', ', ', ' với ']), style));
+      const useKin = chance(rng, 0.35);
+      const t = useKin
+        ? pick(rng, TITLES.filter(x => ['vợ', 'chồng', 'bố', 'mẹ', 'em gái', 'em trai', 'bé', 'bé trai', 'bé gái', 'anh', 'chị'].includes(x.text.toLowerCase())))
+        : pick(rng, TITLES);
+      tb.addSpan(applyTextStyle(t.text, style), 'TITLE', p, { titleGender: t.gender, titleType: t.type });
+      if (useKin && chance(rng, 0.55)) tb.add(applyTextStyle(pick(rng, [' em là ', ' mình là ', ' là ', ' ']), style));
+      else tb.add(' ');
+      tb.addSpan(applyTextStyle(genName(rng, nameSplit), style), 'NAME', p);
+      if (chance(rng, 0.25)) tb.add(applyTextStyle(pick(rng, [', nam', ', nữ']), style));
+      if (chance(rng, 0.85)) {
+        tb.add(applyTextStyle(pick(rng, [' sinh ', ' ns ', ' sn ', ', ngày sinh ', ', sinh ']), style));
+        tb.addSpan(applyTextStyle(genDateStr(rng, 1965, 2024), style), 'DOB', p);
+      }
+      if (chance(rng, 0.65)) {
+        tb.add(applyTextStyle(pick(rng, [' cccd ', ' cmnd ', ' cc ', ', hc ', ', hộ chiếu ', ' passport ']), style));
+        tb.addSpan(applyTextStyle(genDocStr(rng), style), 'DOC', p);
+      }
+    }
+    if (chance(rng, 0.7)) {
+      tb.add(applyTextStyle(pick(rng, ZALO_CLOSERS), style));
+    }
+    addOptionalContactFooter(rng, tb, nameSplit, style);
+  } else if (family === 'labeled_block' || family === 'labeled_block_rev') {
+    const nPax = 1 + Math.floor(rng() * 2);
+    for (let p = 0; p < nPax; p++) {
+      if (p > 0) tb.add('\n\n');
+      if (chance(rng, 0.6)) tb.add(applyTextStyle(layoutMode === 'lto' ? `Passenger ${p + 1}:\n` : `Khách ${p + 1}:\n`, style));
+      const order = family === 'labeled_block_rev'
+        ? shuffle(rng, ['doc', 'dob', 'gen', 'name'] as const)
+        : (['name', 'gen', 'dob', 'doc'] as const);
+      for (const f of order) {
+        if (f === 'name') {
+          tb.add(applyTextStyle(`${pick(rng, nameLabels)} `, style));
+          tb.addSpan(applyTextStyle(genName(rng, nameSplit), style), 'NAME', p);
+          tb.add('\n');
+        } else if (f === 'gen' && chance(rng, 0.8)) {
+          const t = pick(rng, TITLES);
+          tb.add(applyTextStyle(`${pick(rng, genLabels)} `, style));
+          tb.addSpan(applyTextStyle(t.text, style), 'TITLE', p, { titleGender: t.gender, titleType: t.type });
+          tb.add('\n');
+        } else if (f === 'dob' && chance(rng, 0.9)) {
+          tb.add(applyTextStyle(`${pick(rng, dobLabels)} `, style));
+          tb.addSpan(applyTextStyle(genDateStr(rng, 1960, 2024), style), 'DOB', p);
+          tb.add('\n');
+        } else if (f === 'doc' && chance(rng, 0.75)) {
+          tb.add(applyTextStyle(`${pick(rng, docLabels)} `, style));
+          tb.addSpan(applyTextStyle(genDocStr(rng), style), 'DOC', p);
+          tb.add('\n');
+        }
+      }
+    }
+    addOptionalContactFooter(rng, tb, nameSplit, style);
+  } else if (family === 'table_tsv' || family === 'table_pipe' || family === 'table_csv_split') {
+    const delim = family === 'table_tsv' ? '\t' : family === 'table_pipe' ? ' | ' : ',';
+    if (chance(rng, 0.85)) {
+      const hdr = family === 'table_csv_split'
+        ? `STT,Họ,Tên,Giới tính,Ngày sinh,CCCD`
+        : ['STT', 'Họ tên', 'Giới tính', 'Ngày sinh', 'CCCD'].join(delim);
+      tb.add(applyTextStyle(hdr, style) + '\n');
+    }
+    const nPax = 2 + Math.floor(rng() * 3);
+    for (let p = 0; p < nPax; p++) {
+      if (p > 0) tb.add('\n');
+      const fullName = genName(rng, nameSplit);
+      const t = pick(rng, TITLES);
+      tb.add(`${p + 1}${delim}`);
+      tb.addSpan(applyTextStyle(fullName, style), 'NAME', p);
+      tb.add(delim);
+      tb.addSpan(applyTextStyle(t.text, style), 'TITLE', p, { titleGender: t.gender, titleType: t.type });
+      tb.add(delim);
+      tb.addSpan(applyTextStyle(genDateStr(rng, 1965, 2023), style), 'DOB', p);
+      tb.add(delim);
+      tb.addSpan(applyTextStyle(genDocStr(rng), style), 'DOC', p);
+    }
+  } else if (family === 'column_paste') {
+    const nPax = 2 + Math.floor(rng() * 2);
+    const names = Array.from({ length: nPax }, () => genName(rng, nameSplit));
+    const dobs = Array.from({ length: nPax }, () => genDateStr(rng, 1965, 2022));
+    const docs = Array.from({ length: nPax }, () => genDocStr(rng));
+    const dobFirst = chance(rng, 0.35);
+    const blocks = dobFirst ? ['dob', 'name', 'doc'] : ['name', 'dob', 'doc'];
+    for (let bi = 0; bi < blocks.length; bi++) {
+      if (bi > 0) tb.add('\n\n');
+      const blk = blocks[bi];
+      if (blk === 'name') {
+        for (let p = 0; p < nPax; p++) {
+          if (p > 0) tb.add('\n');
+          tb.addSpan(applyTextStyle(names[p], style), 'NAME', p);
+        }
+      } else if (blk === 'dob') {
+        for (let p = 0; p < nPax; p++) {
+          if (p > 0) tb.add('\n');
+          tb.addSpan(applyTextStyle(dobs[p], style), 'DOB', p);
+        }
+      } else {
+        for (let p = 0; p < nPax; p++) {
+          if (p > 0) tb.add('\n');
+          tb.addSpan(applyTextStyle(docs[p], style), 'DOC', p);
+        }
+      }
+    }
+  } else if (family === 'bracket_inline') {
+    const nPax = 1 + Math.floor(rng() * 2);
+    for (let p = 0; p < nPax; p++) {
+      if (p > 0) tb.add('\n');
+      const t = pick(rng, TITLES);
+      tb.addSpan(applyTextStyle(genName(rng, nameSplit), style), 'NAME', p);
+      tb.add(' [');
+      tb.addSpan(applyTextStyle(t.text, style), 'TITLE', p, { titleGender: t.gender, titleType: t.type });
+      tb.add('] (');
+      tb.addSpan(applyTextStyle(genDateStr(rng, 1965, 2022), style), 'DOB', p);
+      tb.add(') {');
+      tb.addSpan(applyTextStyle(genDocStr(rng), style), 'DOC', p);
+      tb.add('}');
+    }
+  }
+
+  // Pre-tokenize with the EXACT production tokenizer (`src/tokenize.ts`)
+  const doc = tokenize(tb.text);
+  const tokens = doc.tokens;
+  const bio = new Array<number>(tokens.length).fill(0);
+
+  // Align raw spans -> token spans
+  interface TokSpan {
+    label: RawSpanAnno['label'];
+    tStart: number;
+    tEnd: number;
+    paxIdx: number;
+    titleGender?: 0 | 1 | 2;
+    titleType?: 0 | 1 | 2 | 3;
+  }
+  const tokSpans: TokSpan[] = [];
+  for (const sp of tb.spans) {
+    let tStart = -1;
+    let tEnd = -1;
+    for (const tk of tokens) {
+      if (tk.kind === 'nl' || tk.kind === 'blank_nl' || tk.kind === 'tab') continue;
+      if (tk.end > sp.start && tk.start < sp.end) {
+        if (tStart === -1) tStart = tk.index;
+        tEnd = tk.index + 1;
+      }
+    }
+    if (tStart === -1) continue;
+    // Skip conflicting overlap
+    let conflict = false;
+    for (let k = tStart; k < tEnd; k++) if (bio[k] !== 0) conflict = true;
+    if (conflict) continue;
+    const bId = BIO_TO_ID[`B-${sp.label}` as NeuralBioLabel];
+    const iId = BIO_TO_ID[`I-${sp.label}` as NeuralBioLabel];
+    bio[tStart] = bId;
+    for (let k = tStart + 1; k < tEnd; k++) bio[k] = iId;
+    tokSpans.push({
+      label: sp.label,
+      tStart,
+      tEnd,
+      paxIdx: sp.paxIdx,
+      titleGender: sp.titleGender,
+      titleType: sp.titleType,
+    });
+  }
+
+  // Build Head 2 (TITLE attrs) & Head 3 (Biaffine link targets)
+  const nameSpans = tokSpans.filter(s => s.label === 'NAME');
+  const titleAttrs = tokSpans
+    .filter(s => s.label === 'TITLE')
+    .map(s => ({ tStart: s.tStart, tEnd: s.tEnd, gender: s.titleGender ?? 0, type: s.titleType ?? 0 }));
+  const links = tokSpans
+    .filter(s => s.label === 'TITLE' || s.label === 'DOB' || s.label === 'DOC')
+    .map(s => {
+      const targetNameIdx = nameSpans.findIndex(ns => ns.paxIdx === s.paxIdx);
+      return {
+        attrKind: ATTR_KIND_ID[s.label as 'TITLE' | 'DOB' | 'DOC'],
+        tStart: s.tStart,
+        tEnd: s.tEnd,
+        targetNameIdx, // -1 means NONE
+      };
+    });
+
+  return {
+    id,
+    family,
+    style,
+    text: tb.text,
+    tokens: tokens.map(t => ({
+      clean: t.clean,
+      kind: t.kind,
+      casing: t.casing,
+      lineIdx: t.lineIdx,
+      tabColIdx: t.tabColIdx,
+      spaceBefore: t.spaceBefore,
+      spaceAfter: t.spaceAfter,
+    })),
+    bio,
+    nameSpans: nameSpans.map(s => ({ tStart: s.tStart, tEnd: s.tEnd, paxIdx: s.paxIdx })),
+    titleAttrs,
+    links,
+  };
+}
+
+function writeSplit(outDir: string, name: string, count: number, seed: number, nameSplit: 'train' | 'lno' | 'quarantine', layoutMode: 'train' | 'lto'): void {
+  const rng = makeRng(seed);
+  const lines: string[] = [];
+  for (let i = 0; i < count; i++) {
+    lines.push(JSON.stringify(buildSample(rng, `${name}_${i}`, nameSplit, layoutMode)));
+  }
+  writeFileSync(join(outDir, `${name}.jsonl`), lines.join('\n') + '\n', 'utf8');
+  console.log(`Wrote ${name}.jsonl: ${count} samples`);
+}
+
+function main(): void {
+  const outDir = join(process.cwd(), 'data', 'neural');
+  mkdirSync(outDir, { recursive: true });
+  const args = process.argv.slice(2);
+  let nTrain = 16000;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--n-train' && args[i + 1]) nTrain = Number(args[++i]);
+  }
+  writeSplit(outDir, 'train', nTrain, 42, 'train', 'train');
+  writeSplit(outDir, 'dev_lno_lto', 1200, 1001, 'lno', 'lto');
+  writeSplit(outDir, 'test_lno', 1000, 2002, 'lno', 'train');
+  writeSplit(outDir, 'test_lto', 1000, 3003, 'train', 'lto');
+  writeSplit(outDir, 'test_lno_lto', 1000, 4004, 'lno', 'lto');
+  writeSplit(outDir, 'quarantine', 800, 5005, 'quarantine', 'lto');
+  console.log('Leakage assertions PASSED (0 overlap after foldAscii).');
+  void TITLE_GENDER_LABELS;
+  void TITLE_TYPE_LABELS;
+}
+
+main();

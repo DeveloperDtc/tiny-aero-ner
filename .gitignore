@@ -2,7 +2,10 @@ node_modules/
 demo/node_modules/
 demo/.expo/
 data/generated/
+data/neural/
 artifacts/
 training/.venv/
+__pycache__/
 .DS_Store
+*.pt
 *.hbc

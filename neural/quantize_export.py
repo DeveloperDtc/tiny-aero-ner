@@ -1,0 +1,175 @@
+"""Per-channel symmetric INT8 exporter for `HierSepCNN_CRF` -> `src/neural/weights.generated.ts`.
+
+Binary format `PNR2`:
+  - Packed tensor manifest JSON header + 4-byte aligned INT8 (weights) & FP32 (biases/norms/scales/CRF)
+  - Tiny, deterministic, zero-dependency unpacking directly into `Float32Array` in pure TypeScript!
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import struct
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from dataset import NeuralNerDataset, collate_ner
+from model import HierPassengerNER
+from torch.utils.data import DataLoader
+
+
+def quantize_state_dict(sd: dict[str, torch.Tensor]) -> tuple[bytes, dict]:
+    manifest = []
+    blobs: list[bytes] = []
+    offset = 0
+
+    for name, tensor in sd.items():
+        if name.endswith("valid_mask") or name.endswith("start_valid"):
+            continue
+        arr = tensor.detach().cpu().float().numpy()
+        # Keep 1D biases/LayerNorm/CRF/pair_w/none_vec in FP32 (tiny total size, preserves full precision!)
+        if arr.ndim == 1 or "crf." in name or name in ("biaffine_U", "pair_w.weight"):
+            raw = arr.astype(np.float32).tobytes()
+            dtype = "f32"
+            scales_off = -1
+            scales_len = 0
+        else:
+            # Per-output-channel symmetric INT8 quantization along axis 0
+            flat = arr.reshape(arr.shape[0], -1)
+            max_abs = np.max(np.abs(flat), axis=1)
+            scales = np.where(max_abs > 1e-8, max_abs / 127.0, 1.0).astype(np.float32)
+            q = np.clip(np.round(flat / scales[:, None]), -127, 127).astype(np.int8)
+            q_bytes = q.tobytes()
+            s_bytes = scales.tobytes()
+            scales_off = offset + len(q_bytes)
+            # Align scales to 4 bytes
+            pad = (4 - (scales_off % 4)) % 4
+            scales_off += pad
+            raw = q_bytes + (b"\x00" * pad) + s_bytes
+            dtype = "i8"
+            scales_len = int(scales.shape[0])
+
+        pad_end = (4 - ((offset + len(raw)) % 4)) % 4
+        manifest.append(
+            {
+                "name": name,
+                "dtype": dtype,
+                "shape": list(arr.shape),
+                "offset": offset,
+                "byteLength": int(arr.size if dtype == "i8" else arr.size * 4),
+                "scalesOffset": scales_off,
+                "scalesLength": scales_len,
+            }
+        )
+        blobs.append(raw + (b"\x00" * pad_end))
+        offset += len(raw) + pad_end
+
+    meta_json = json.dumps({"version": 2, "tensors": manifest}, separators=(",", ":")).encode("utf-8")
+    pad_meta = (4 - ((8 + len(meta_json)) % 4)) % 4
+    header = b"PNR2" + struct.pack("<I", len(meta_json)) + meta_json + (b"\x00" * pad_meta)
+    return header + b"".join(blobs), {"tensors": manifest, "totalBytes": len(header) + offset}
+
+
+@torch.no_grad()
+def dequantize_into_model(model: HierPassengerNER, blob: bytes) -> None:
+    magic = blob[:4]
+    assert magic == b"PNR2"
+    meta_len = struct.unpack("<I", blob[4:8])[0]
+    meta = json.loads(blob[8:8 + meta_len].decode("utf-8"))
+    pad_meta = (4 - ((8 + meta_len) % 4)) % 4
+    data = blob[8 + meta_len + pad_meta:]
+
+    new_sd = model.state_dict()
+    for t in meta["tensors"]:
+        shape = tuple(t["shape"])
+        off = t["offset"]
+        bl = t["byteLength"]
+        if t["dtype"] == "f32":
+            arr = np.frombuffer(data, dtype=np.float32, count=bl // 4, offset=off).reshape(shape).copy()
+        else:
+            q = np.frombuffer(data, dtype=np.int8, count=bl, offset=off).reshape(shape[0], -1)
+            s = np.frombuffer(data, dtype=np.float32, count=t["scalesLength"], offset=t["scalesOffset"])
+            arr = (q.astype(np.float32) * s[:, None]).reshape(shape)
+        new_sd[t["name"]] = torch.from_numpy(arr)
+    model.load_state_dict(new_sd)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ckpt", type=str, required=True)
+    args = parser.parse_args()
+
+    ckpt = torch.load(args.ckpt, map_location="cpu", weights_only=True)
+    arch = ckpt["arch"]
+    assert arch == "sepcnn", "Only sepcnn has a pure-TS runtime exporter right now."
+
+    model = HierPassengerNER(arch=arch, dim=64, dropout=0.0)
+    model.load_state_dict(ckpt["state_dict"])
+    model.eval()
+
+    blob, info = quantize_state_dict(model.state_dict())
+    raw_bytes = len(blob)
+    print(f"Packed PNR2 INT8 size: {raw_bytes:,} bytes ({raw_bytes / 1024:.1f} KB)")
+
+    out_bin = Path("artifacts/neural/sepcnn_weights.bin")
+    out_bin.parent.mkdir(parents=True, exist_ok=True)
+    out_bin.write_bytes(blob)
+
+    # Verify quantized degradation & generate live parity vectors!
+    q_model = HierPassengerNER(arch=arch, dim=64, dropout=0.0)
+    dequantize_into_model(q_model, blob)
+    q_model.eval()
+
+    ds = NeuralNerDataset("data/neural/test_lno_lto.jsonl")
+    loader = DataLoader(ds, batch_size=32, shuffle=False, collate_fn=collate_ner)
+    fp_tok = q_tok = match = 0
+    parity_rows = []
+    with torch.no_grad():
+        for batch in loader:
+            _, em_fp = model.encode(batch["base"], batch["caze"], batch["mod"], batch["tone"], batch["script"], batch["clen"], batch["meta"], batch["mask"])
+            h_q, em_q = q_model.encode(batch["base"], batch["caze"], batch["mod"], batch["tone"], batch["script"], batch["clen"], batch["meta"], batch["mask"])
+            p_fp = model.crf.decode(em_fp, batch["mask"])
+            p_q = q_model.crf.decode(em_q, batch["mask"])
+            for b, item in enumerate(batch["meta_items"]):
+                for i in range(len(p_fp[b])):
+                    fp_tok += 1
+                    q_tok += 1
+                    if p_fp[b][i] == p_q[b][i]:
+                        match += 1
+                if len(parity_rows) < 60:
+                    parity_rows.append(
+                        {
+                            "id": item["id"],
+                            "text": item["raw"]["text"],
+                            "qBio": p_q[b],
+                        }
+                    )
+    print(f"FP32 vs INT8 BIO agreement: {match/fp_tok*100:.3f}% ({match}/{fp_tok})")
+
+    b64 = base64.b64encode(blob).decode("ascii")
+    ts_out = Path("src/neural/weights.generated.ts")
+    ts_out.write_text(
+        f"""/**
+ * Auto-generated by neural/quantize_export.py (Track B HierSepCNN_CRF INT8). DO NOT EDIT.
+ * Raw size: {raw_bytes} bytes ({raw_bytes / 1024:.1f} KB)
+ */
+export const NEURAL_WEIGHTS_BASE64 = '{b64}';
+export const NEURAL_MODEL_META = {{
+  arch: 'sepcnn',
+  version: 2,
+  rawBytes: {raw_bytes},
+}} as const;
+""",
+        encoding="utf-8",
+    )
+    parity_out = Path("test/fixtures/neural_parity.json")
+    parity_out.parent.mkdir(parents=True, exist_ok=True)
+    parity_out.write_text(json.dumps(parity_rows, ensure_ascii=False), encoding="utf-8")
+    print(f"Wrote {ts_out} ({len(b64)} b64 chars) and {parity_out} ({len(parity_rows)} rows)")
+
+
+if __name__ == "__main__":
+    main()
