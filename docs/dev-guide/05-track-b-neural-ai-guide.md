@@ -1,0 +1,71 @@
+# 05. Track B Neural AI — Giải thích dễ hiểu cho Developer
+
+Từ bản `0a27e72`, **PassengerNER** có thêm một lựa chọn mới gọi là **Track B (`HierSepCNN_CRF`)** — mô hình AI thật (mạng neural học từ dữ liệu, **không dùng từ điển họ/tên hay `if-else` đoán tên**) nhưng vẫn **chạy 100% offline bằng TypeScript thuần** (không cần ONNX, ExecuTorch hay code C++ native!).
+
+> **Trạng thái hiện tại:**
+> - **Mặc định an toàn (`src/hybrid.ts`):** vẫn giữ **Rule v0.5** (`0 KB` model) cho tới khi có dữ liệu tin nhắn đại lý thật và đo tốc độ trên máy Android yếu.
+> - **Thử nghiệm AI (`src/neural/index.ts`):** nặng chỉ **`132.7 KB` INT8**, đã **vượt Rule v0.5** trên cả `test_neon` (`+3.1 pp PEM`) lẫn `sealed_v2` (`+2.7 pp PEM`, khách ảo giảm `79%` từ `43 → 9`) và **0 bịa dữ liệu / 0 tráo khách**.
+> - **Chế độ an toàn nhất (`applyDisagreementGuard`):** chạy cả 2 rồi hạ các trường bất đồng xuống `review` — tỷ lệ điền sai không cảnh báo (`FAR`) giảm còn **`0.29% – 1.17%`**!
+
+---
+
+## 1. Vì sao phải làm Track B?
+
+Ở `v0.5`, bộ rule hoạt động rất tốt nhưng đã phình tới **`4,678` dòng** `if-else`/regex/từ điển. Cứ sửa tên này (`Hân/hạn`, `Bảy/bay`, `Cáp/cap`, `Mùa A Sinh`) lại dễ vấp chỗ khác.
+
+**Track B tách rạch ròi 2 việc:**
+- **Việc của code cứng (`if-else` bắt buộc):** ngày `31/02` có tồn tại không? tuổi `ADT`/`CHD`/`INF` theo ngày bay, CCCD 12 số đúng mã tỉnh/năm sinh không? cú pháp máy GDS (`NM1`, `SSR DOCS`), chặn SĐT/tiền VND (`2500000D`).
+- **Việc của AI (mạng neural tự học):** chữ nào là tên người (kể cả viết thường, không dấu, tên dân tộc/nước ngoài hiếm, bảng tách `Họ | Tên`), từ nào là giới tính/vai trò (`anh`, `chị`, `vk`, `ck`, `, nam`, `, nữ`), ngày nào là ngày sinh vs ngày bay/ngày cấp/ngày hết hạn, và ghép đúng thông tin vào đúng hành khách.
+
+---
+
+## 2. Quá trình làm ra Track B (Tóm tắt dễ hiểu)
+
+1. **Iter 1:** Chạy thử lần đầu rất tốt trên mẫu sạch (`97.6% F1`), nhưng bắt nhầm nhiều câu chat Zalo thường (`96` khách ảo trên `test_neon`) do sinh quá nhiều tên giả (`35%`).
+2. **Iter 2 (`babc521`):** Giảm tên giả còn `15%` và thêm câu Zalo → khách ảo tụt mạnh (`96 → 11`).
+3. **Review độc lập (Opus 5.6 & Gemini 4 Neon):** Chỉ ra đúng nguyên nhân vì sao còn thua Rule v0.5 (không phải do mô hình yếu hay cần đổi sang BiGRU!):
+   - Trong dữ liệu train, `, nam`/`, nữ` bị gán nhầm nhãn `O`, thiếu chữ `'Anh'`/`'Sinh'`, bảng `Họ | Tên` chưa tách thật, thiếu `NONE` link, thiếu `Ngày cấp`/`Hết hạn` đứng trước ngày sinh, và `test_neon` bị trùng 7 cụm câu chat.
+   - Trong code đọc kết quả (`decode.ts`), SĐT/giờ bay lỡ chiếm chỗ CCCD/DOB, mất chữ `P` ở hộ chiếu dù có chữ `Passport`/`HC:`.
+   - Phát hiện **mẹo cực hay**: chỗ nào Rule v0.5 và Neural AI **bất đồng tên**, có tới **`57.6%`** khả năng Rule đã sai!
+4. **Iter 3 (`0a27e72` — hiện tại):** Sửa hết các lỗi gốc trên + tối ưu bỏ tính thừa padding CharCNN (nhanh gần gấp 2× trên Node JIT: `p50 = 9.58 ms`, `p95 = 17.49 ms`) + nối `tryParseGds` + thêm `applyDisagreementGuard` → **vượt Rule v0.5 trên cả `test_neon` và `sealed_v2`**, parity PyTorch ↔ TS **`100.000%` trên cả 3 heads**.
+
+---
+
+## 3. Cách gọi trong code (3 lựa chọn)
+
+```ts
+// 1. Mặc định hiện hành: Rule v0.5 (0 KB model)
+import { parsePassengers } from './src/hybrid.ts';
+
+// 2. Track B AI thuần: HierSepCNN_CRF (132.7 KB INT8, lazy import nếu muốn nhẹ startup)
+import { parsePassengersNeural, applyDisagreementGuard } from './src/neural/index.ts';
+
+const opts = { flightDate: '2026-06-15', today: '2026-01-10' };
+
+const ruleRes = parsePassengers(text, opts);
+const aiRes = parsePassengersNeural(text, opts);
+
+// 3. Chế độ siêu an toàn (Dual-Track Guard): chỗ nào 2 bên bất đồng -> hạ xuống `review`
+const safeRes = applyDisagreementGuard(ruleRes, aiRes);
+```
+
+---
+
+## 4. Thử nhanh trên App Demo & Chạy benchmark
+
+- **App Demo Expo:** `cd demo && npx expo start` → mở app → bấm tab **`Neural AI`** hoặc **`So sánh`** (mô hình `133 KB` chỉ được nạp khi bạn bấm vào 2 tab này, và gõ phím đã debounce `150 ms`).
+- **Xem số liệu mới nhất ngay trên terminal:**
+
+```bash
+npm test                                                              # 56 tests (gồm 3-head parity & emoji)
+node scripts/evaluate.ts --set test_neon --neural --compare --guard   # So sánh trên 100 tin Zalo
+node scripts/evaluate.ts --set sealed_v2 --neural --compare --guard   # So sánh trên 300 tin khó
+node scripts/evaluate.ts --set sealed --neural --compare --guard      # So sánh trên 300 tin sealed v1
+```
+
+---
+
+## 5. Tài liệu chuyên sâu liên quan
+
+- Chi tiết nghiên cứu, số liệu từng vòng, bootstrap CI, lệnh retrain đầy đủ: [06-track-b-neural-hiersepcnn-crf.md](../research/06-track-b-neural-hiersepcnn-crf.md)
+- Nhật ký quyết định kiến trúc (ADR-006): [05-decision-log-and-escalation-criteria.md](../research/05-decision-log-and-escalation-criteria.md)

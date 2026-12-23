@@ -12,6 +12,8 @@ Bộ tài liệu này dành cho kỹ sư ứng dụng (React Native / TypeScript
    Cách gọi `parsePassengers(text, opts)` kèm ví dụ copy-paste chạy ngay, giải thích 3 trạng thái `accepted` / `review` / `missing`, bảng mã lý do `ReasonCode`, cách dùng adapter LBA (`processString`), và checklist bắt buộc sửa bên app LBA trước khi ghép.
 4. **[04-how-to-extend-and-retrain.md](04-how-to-extend-and-retrain.md)**
    Hướng dẫn từng bước thêm luật tên/danh xưng/bảng/GDS, quy trình huấn luyện lại CRF không lệch đặc trưng (zero train/serve skew), và danh sách các "cạm bẫy thật" cần tránh.
+5. **[05-track-b-neural-ai-guide.md](05-track-b-neural-ai-guide.md)**
+   Giải thích dễ hiểu về **Track B Neural AI (`HierSepCNN_CRF`, `132.7 KB` INT8)**: vì sao làm AI-first, quá trình Iter 1 → Iter 3, 3 cách gọi code (`hybrid` / `neural` / `applyDisagreementGuard`), và cách thử ngay trong Demo Expo.
 
 ## Liên kết liên quan
 

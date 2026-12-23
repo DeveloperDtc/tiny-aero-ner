@@ -1,6 +1,6 @@
 # Tài liệu Nghiên cứu Kỹ thuật — Senior AI Researcher Track
 
-> **Phạm vi:** Bộ tài liệu này trình bày đầy đủ bài toán hình thức, kiến trúc hệ thống, đặc tả CRF lượng tử hóa int8 thuần TypeScript, phương pháp dữ liệu & chống rò rỉ (anti-leakage), thực nghiệm & phân tích lỗi, cùng nhật ký quyết định kiến trúc (ADR) của dự án **PassengerNER** tại phiên bản **`v0.4`** (commit `3cfc7bf`, nhánh `main`).
+> **Phạm vi:** Bộ tài liệu này trình bày đầy đủ bài toán hình thức, kiến trúc hệ thống, đặc tả CRF lượng tử hóa int8 thuần TypeScript, phương pháp dữ liệu & chống rò rỉ (anti-leakage), thực nghiệm & phân tích lỗi, nhật ký quyết định kiến trúc (ADR), và toàn bộ nghiên cứu **Track B AI-first (`HierSepCNN_CRF`)** của dự án **PassengerNER** (cập nhật tới commit **`0a27e72`**, nhánh `main`).
 
 > [!IMPORTANT]
 > **Cam kết trung thực về dữ liệu:** Toàn bộ 5 bộ dữ liệu hiện có trong kho đều là dữ liệu **synthetic / AI-authored** (`0` tin nhắn khách hàng thật đã consent). Mọi chỉ số `PEM`, `ValPEM`, `DEM`, `FAR` trong bộ tài liệu này phản ánh năng lực trên benchmark tổng hợp và giả lập — **không** được diễn giải là độ chính xác production trên lưu lượng thực tế.
@@ -16,7 +16,9 @@
 4. **[04-experiments-benchmarks-and-error-analysis.md](04-experiments-benchmarks-and-error-analysis.md)**
    Định nghĩa chính thức các metric (`PEM`, `ValPEM`, `DEM`, `Count`, `Coverage`, `FAR`, `Hall`, `Swaps`, `Ph`), paired cluster bootstrap (`2,000` resamples), bảng tiến hóa v0.1 → v0.4 (tách bạch pre/post phantom scoring), kết quả chuẩn `3cfc7bf`, benchmark độ trễ, ablation `mua/chang/nay`, và danh sách đầy đủ các mục P0/P1 đã sửa cùng nợ kỹ thuật P1–P2 còn tồn đọng sau Opus 5.6 review.
 5. **[05-decision-log-and-escalation-criteria.md](05-decision-log-and-escalation-criteria.md)**
-   5 bản ghi quyết định kiến trúc (ADR-001 → ADR-005), tiêu chí tiền đăng ký (pre-registered gates) để bật CRF mặc định / leo thang lên Tiny Neural offline (`CharCNN-BiGRU-CRF` / `Dilated-CNN`) / đóng gói C++ JSI Nitro, lộ trình nghiên cứu tiếp theo, và danh mục tài liệu tham khảo.
+   6 bản ghi quyết định kiến trúc (ADR-001 → ADR-006), tiêu chí tiền đăng ký (pre-registered gates) để bật CRF / Neural AI mặc định / đóng gói C++ JSI Nitro, lộ trình nghiên cứu tiếp theo, và danh mục tài liệu tham khảo.
+6. **[06-track-b-neural-hiersepcnn-crf.md](06-track-b-neural-hiersepcnn-crf.md)**
+   Toàn bộ quá trình nghiên cứu **Track B AI-first (`HierSepCNN_CRF`, `107,423` params, `132.7 KB` INT8)**: thiết kế đồng thuận Round 1–2, kiểm toán độc lập kép (`claude-opus-5-6` × `gemini-4-neon`), thực nghiệm bác bỏ `BiGRU`, Iter 1 → Iter 2 → Iter 3 (`0a27e72`), **Dual-Track Disagreement Guard**, parity 3 heads **`100.000%`**, tối ưu Hermes, lệnh tái lập và tiêu chí lên mặc định.
 
 ## Liên kết nhanh
 

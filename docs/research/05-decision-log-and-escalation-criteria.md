@@ -29,12 +29,22 @@
   - Trên `sealed` v1: `hybrid+crf` gần như không đổi (`+0.00 pp` PEM, `FAR -0.06 pp`).
 - **Kết luận:** Nút thắt hiện tại là **độ đa dạng dữ liệu thật**, không phải việc thiếu CRF hay mô hình lớn hơn.
 
-### ADR-005: Hoãn ExecuTorch / ONNX Runtime / Tiny Neural & Bác bỏ WSP cho Production
-- **Trạng thái:** Đã phê duyệt (Round 2 Consensus).
+### ADR-005: Hoãn ExecuTorch / ONNX Runtime & Bác bỏ WSP cho Production
+- **Trạng thái:** Đã phê duyệt (Round 2 Consensus; phần cấm pure-JS neural đã được cập nhật có điều kiện bởi **ADR-006** cho Track B `HierSepCNN_CRF`).
 - **Quyết định:**
   - **Bác bỏ** Weight-Space Programming / Activation Steering (Gemma-270M, Qwen3.5-0.8B) vì không đáp ứng ràng buộc ≤ 1 MB độc lập và không phù hợp bài toán trích xuất lược đồ đóng không ảo giác.
   - **Không dùng** ONNX Runtime Mobile (phình 10–25 MB native, phá vỡ OTA) và **chưa đưa** `react-native-executorch` vào LBA ở giai đoạn 0 dữ liệu thật (không chạy Expo Go, kéo theo runtime C++).
-  - **Tuyệt đối không** chạy neural network (BiLSTM/BiGRU) bằng JS thuần trên Hermes (`49.5–163 ms` / 60 tokens trên `node --jitless`).
+  - **Tránh** chạy mô hình tuần tự (`BiLSTM`/`BiGRU`) bằng JS thuần trên Hermes vì chậm và không thắng ổn định `HierSepCNN_CRF` (xem kiểm chứng tại [06-track-b-neural-hiersepcnn-crf.md](06-track-b-neural-hiersepcnn-crf.md)).
+
+### ADR-006: Track B Pure-TS INT8 `HierSepCNN_CRF` (Opt-in) & Dual-Track Disagreement Guard
+- **Trạng thái:** Đang hoạt động tại **`0a27e72`** (opt-in tại `src/neural/index.ts`; mặc định `src/hybrid.ts` vẫn giữ `Rule v0.5`).
+- **Quyết định:** Cho phép triển khai thử nghiệm **một mô hình neural song song thuần TypeScript** (`HierSepCNN_CRF`, `107,423` params, `132.7 KB` INT8 `PNR2`, 0 từ điển họ-tên-stopword, giữ `tryParseGds` + `validate.ts` xác định) và cung cấp **`applyDisagreementGuard(hybridRes, neuralRes)`**.
+- **Bằng chứng định lượng (Iter 3 tại `0a27e72`, `0` cụm câu trùng `test_neon`, 100.000% 3-head parity):**
+  - `test_neon`: Neural đạt `PEM 74.35%` (**`+3.14 pp`** vs Hybrid `71.20%`), `ValPEM 83.77%`, `DEM 95.27%`, `Hall = 0, Swaps = 0`.
+  - `sealed_v2`: Neural đạt `PEM 64.22%` (**`+2.67 pp`** vs Hybrid `61.56%`), `ValPEM 85.11%` (`+3.11 pp`), `Count 95.00%`, `FAR 2.44%` (`-2.03 pp`), `Ph = 9` (giảm `79%` từ `43`).
+  - `Dual-Track Guard` giảm `FAR` xuống **`0.78%`** (`test_neon`), **`1.17%`** (`sealed_v2`), và **`0.29%`** (`sealed_v1`).
+  - Hiệu năng Node JIT sau bỏ tính thừa padding CharCNN: `p50 = 9.58 ms`, `p95 = 17.49 ms`; danh sách 200 khách: `622 ms`.
+- **Vì sao chưa bật mặc định:** Cả 3 tập vẫn là dữ liệu giả lập (95% bootstrap CI của `PEM diff` vẫn cắt qua `0`) và chưa đo release **Hermes trên máy Android yếu thật**. Xem chi tiết đầy đủ tại [06-track-b-neural-hiersepcnn-crf.md](06-track-b-neural-hiersepcnn-crf.md).
 
 ---
 

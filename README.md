@@ -2,9 +2,9 @@
 
 Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100% offline, chi phí API bằng 0, chạy bằng TypeScript thuần** (tương thích hoàn toàn Hermes và cập nhật nóng RevoPush OTA) cho ứng dụng đặt vé máy bay **LBA**.
 
-- **Phiên bản & trạng thái hiện hành:** `v0.5` (sau audit kép từ `claude-opus-5-6` & `gemini-4-neon`, nhánh `main`) — **Quyết định cổng: `STOP AT HYBRID`** (mặc định `useCrf: false`; đã tách entry point thuần Hybrid `src/hybrid.ts` kéo **0 KB** trọng số CRF).
+- **Phiên bản & trạng thái hiện hành:** **`v0.5` + Track B Neural AI Iter 3 (`0a27e72`, nhánh `main`)** — mặc định `src/hybrid.ts` vẫn giữ **`Rule v0.5`** (`0 KB` model); đồng thời có nhánh AI-first opt-in **`src/neural/index.ts`** (`HierSepCNN_CRF`, `107,423` params, `132.7 KB` INT8, **0 từ điển họ-tên-stopword**) và **`applyDisagreementGuard`** (**Dual-Track Guard**).
 - **Tình trạng repo LBA:** Workspace này hoàn toàn độc lập; **chưa chỉnh sửa bất kỳ file nào** trong repo ứng dụng LBA.
-- **Kiểm chứng kỹ thuật `v0.5`:** `51/51` test PASS trên cả `TZ=UTC` và `TZ=America/New_York` (gồm test sinh tổ hợp **1,440** biến thể tên Việt) | `21/21` module biên dịch sạch qua `hermesc` (0 lỗi) | **LIVE** TS vs Python int8 CRF tag parity `99.602%` (`3,507/3,521` tokens, fixture đã track tại `test/fixtures/parity_vectors.json`) | Demo Expo SDK 58 đã gộp vào repo chính và export `1.8 MB` `.hbc` (0 lỗi).
+- **Kiểm chứng kỹ thuật (`0a27e72`):** `56/56` test PASS trên cả `TZ=UTC` và `TZ=America/New_York` | `28/28` module biên dịch sạch qua `hermesc` (0 lỗi) | Live PyTorch INT8 ↔ Pure-TS **3-head parity `100.000%`** (`BIO 2,753/2,753`, `Title 119/119`, `Link 340/340`) | Demo Expo SDK 58 export `635 modules → 1.9 MB .hbc` (0 lỗi, lazy-load weights `133 KB`).
 
 ---
 
@@ -48,13 +48,15 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 - [02. Kiến trúc hệ thống & Đặc tả CRF thuần TypeScript](docs/research/02-system-architecture-and-crf-spec.md) — Sơ đồ tổng thể, 9-tag BIO, single-source-of-truth feature bridge, định dạng nhị phân `PNER` v1 (`49,012` B), BIO-masked Forward-Backward & fusion rules.
 - [03. Bộ dữ liệu, Phương pháp sinh mẫu & Chống rò rỉ](docs/research/03-datasets-methodology-and-anti-leakage.md) — Kiểm kê 5 dataset kèm SHA-256, gold policy, 20 template families & phân tích contamination/bias.
 - [04. Thực nghiệm, Benchmark & Phân tích lỗi](docs/research/04-experiments-benchmarks-and-error-analysis.md) — Kết quả chuẩn `3cfc7bf`, tiến hóa v0.1 → v0.4, ablation `mua/chang/nay`, và công khai đầy đủ nợ kỹ thuật P1–P2 sau Opus 5.6 review.
-- [05. Nhật ký Quyết định (ADR) & Tiêu chí nâng cấp](docs/research/05-decision-log-and-escalation-criteria.md) — 5 ADR, cổng điều kiện nâng cấp lên CRF / Tiny Neural / C++ JSI Nitro trên dữ liệu thật & danh mục tham khảo.
+- [05. Nhật ký Quyết định (ADR) & Tiêu chí nâng cấp](docs/research/05-decision-log-and-escalation-criteria.md) — 6 ADR (gồm ADR-006 cho Track B), cổng điều kiện nâng cấp trên dữ liệu thật & danh mục tham khảo.
+- [06. Track B — Nghiên cứu AI-First (`HierSepCNN_CRF` INT8)](docs/research/06-track-b-neural-hiersepcnn-crf.md) — Quá trình Iter 1 → Review kép → Iter 3 (`0a27e72`), thực nghiệm bác bỏ `BiGRU`, Dual-Track Guard, parity 3 heads & lệnh tái lập.
 
 ### 2. Hướng dẫn Lập trình viên — Developer Guide Track ([docs/dev-guide/README.md](docs/dev-guide/README.md))
 - [01. Tổng quan dễ hiểu (Tiếng Việt đời thường)](docs/dev-guide/01-overview-plain-vietnamese.md) — Giải thích trực quan, vì sao chạy AI bằng TS thuần và bảng so sánh nhanh.
 - [02. Bắt đầu nhanh & Chạy App Demo Expo](docs/dev-guide/02-quickstart-and-demo.md) — Cấu trúc thư mục, lệnh chạy hằng ngày, hướng dẫn mở app demo & danh sách 13 presets.
 - [03. Hướng dẫn API & Tích hợp vào LBA](docs/dev-guide/03-api-and-integration-guide.md) — Ví dụ `parsePassengers()`, 3 trạng thái `accepted`/`review`/`missing`, bảng `ReasonCode` & adapter `processString()`.
 - [04. Hướng dẫn Mở rộng luật & Huấn luyện lại CRF](docs/dev-guide/04-how-to-extend-and-retrain.md) — Cookbook thêm luật, pipeline zero-skew retrain & 7 cạm bẫy thường gặp.
+- [05. Track B Neural AI (Dễ hiểu cho Dev)](docs/dev-guide/05-track-b-neural-ai-guide.md) — Tóm tắt quá trình Iter 1 → Iter 3, 3 cách gọi (`hybrid` / `neural` / `applyDisagreementGuard`) & chạy thử Demo.
 
 ### 3. Tài liệu Tích hợp & Lưu trữ Lịch sử
 - [docs/app-integration-notes.md](docs/app-integration-notes.md) — Danh sách các lỗi phía app LBA bắt buộc phải sửa trước khi tích hợp.

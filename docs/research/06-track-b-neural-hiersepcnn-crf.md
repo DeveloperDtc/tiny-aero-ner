@@ -1,0 +1,185 @@
+# 06. Track B — Nghiên cứu AI-First (`HierSepCNN_CRF` thuần TypeScript INT8)
+
+> **Phạm vi:** Ghi lại đầy đủ quá trình nghiên cứu, thiết kế đồng thuận, kiểm toán độc lập kép (`claude-opus-5-6` × `gemini-4-neon`), ablation, các vòng Iter 1 → Iter 2 → Iter 3, tối ưu runtime cho Hermes, phát hiện **Dual-Track Disagreement Guard**, và tiêu chí lên production của **Track B** (tại commit **`0a27e72`**, nhánh `main`).
+
+> [!IMPORTANT]
+> **Cam kết trung thực về dữ liệu & kiểm chứng:** Toàn bộ benchmark bên dưới (`test_neon`, `sealed_v2`, `sealed_v1`) vẫn là dữ liệu **synthetic / AI-authored** (`0` tin nhắn đại lý thật đã consent). Mọi `PEM`, `ValPEM`, `FAR` chỉ phản ánh năng lực trên benchmark tổng hợp và giả lập sau khi đã loại bỏ rò rỉ câu trùng (`0` cụm câu overlap với `test_neon`). Trước khi chuyển mặc định từ `v0.5 hybrid` sang `Neural AI`, bắt buộc phải có bộ `real_heldout` thật và đo độ trễ trên **release Hermes Android yếu nhất được hỗ trợ**.
+
+---
+
+## 1. Động lực nghiên cứu: Vì sao chuyển sang AI-First?
+
+Sau vòng audit kép ở `v0.4 → v0.5` (commit `3030231`), codebase rule thuần (`src/hybrid.ts`) phình lên **`4,678` dòng** heuristic/regex/từ điển:
+- `src/detect/*` (`name`, `title`, `dob`, `document`): **2,299 dòng**
+- `src/parsers/*` (`gds`, `table`): **975 dòng**
+- `src/segment.ts` + `validate.ts` + `core.ts` + `lexicon.ts`: **1,404 dòng**
+
+Mỗi lần sửa một tên hoặc biến thể tiếng Việt (`Hân/hạn`, `Bảy/bay`, `Cáp/cap`, `Mùa A Sinh`, `Đoàn`, `nguyễn bảo an`, `Nguyễn Thị Lan nữ`) lại tạo regression sang tổ hợp khác (**bẫy "vá chuột" / whack-a-mole**). Song song đó, mô hình Linear-chain CRF `47.9 KB` cũ không thay được rule vì chỉ đứng sau fusion bảo thủ và train trên template cũ thiếu tên Việt 4 từ.
+
+**Nguyên tắc tách lớp chuẩn AI production (đồng thuận Round 1 & Round 2):**
+
+| Lớp | Trách nhiệm | Cách triển khai trong Track B |
+|---|---|---|
+| **Lớp nghiệp vụ xác định (bắt buộc deterministic)** | Toán lịch (`31/02`), tuổi `ADT`/`CHD`/`INF` theo `flightDate` & `today - 7d`, CCCD Thông tư 07/2016 (mã tỉnh/năm sinh/giới tính), giao thức dây cứng GDS (`NM1`, `1.1`, `SSR DOCS`), chặn SĐT/tiền VND/giờ bay | `src/parsers/gds.ts`, `src/validate.ts`, `src/neural/parse-fields.ts` |
+| **Lớp ngôn ngữ mờ (AI học từ dữ liệu)** | Nhận diện tên người (kể cả viết thường, không dấu, IN HOA, tên dân tộc/nước ngoài hiếm, tách `Họ`/`Tên`), danh xưng/giới tính/quan hệ (`vợ`, `mẹ`, `con`, `vk`, `ck`, `, nam`, `, nữ`), phân biệt ngày bay/ngày cấp/ngày hết hạn vs ngày sinh, gán thuộc tính `TITLE`/`DOB`/`DOC` vào đúng hành khách hoặc `NONE` | `HierSepCNN_CRF` (`107,423` params, `132.7 KB` INT8, **0 từ điển họ-tên-stopword**) |
+
+---
+
+## 2. Thiết kế kiến trúc (Round 1 & Round 2 Consensus)
+
+Hai phiên thiết kế độc lập (`claude-opus-5-6` và `gemini-4-neon`) đồng thuận chọn **`HierSepCNN_CRF`** thay vì BiGRU/Transformer/ONNX/ExecuTorch vì:
+1. **Factored Character Embedding (O(1) lookup, không gọi `.normalize('NFD')` lúc chạy):** tách mỗi code point Unicode thành 5 factor `(base, case, mod, tone, script)` → tổng embedding `26d`, giữ nguyên dấu tiếng Việt (`Hân ≠ hạn`) đồng thời chia sẻ gốc chữ giữa viết HOA / thường / không dấu.
+2. **Hierarchical CharCNN (`k=3, 5`, `24ch`, max+mean pool → `48d`) + `16d` structural token meta → `64d`.**
+3. **Backbone 6-block Pre-Norm Depthwise-Separable Dilated CNN (`d=64`, `hidden=96`, `kernel=5`, `dil=[1,2,4,1,2,4]`):** receptive field **`57` tokens** (~4–6 dòng), hoàn toàn song song và lượng tử hóa INT8 sạch (thay vì GRU tuần tự chậm trên Hermes).
+4. **3 đầu học đa nhiệm:**
+   - **Head 1:** 13-tag BIO (`O`, `NAME`, `CONTACT_NAME`, `TITLE`, `DOB`, `DOC`, `DATE_OTHER`) + **BIO-masked Linear-Chain CRF** + Forward-Backward marginals.
+   - **Head 2:** thuộc tính span `TITLE` (`gender`: 3 lớp, `type`: 4 lớp; safety clamp `τ ≥ 0.80`).
+   - **Head 3:** **Biaffine `32d` + `10d` pair geometry** gán `TITLE`/`DOB`/`DOC` → `NAME_i | NONE`.
+5. **Định dạng lượng tử hóa `PNR2` (`neural/quantize_export.py`):**
+   - Per-output-channel symmetric INT8 cho ma trận trọng số; giữ FP32 cho biases/LayerNorm/CRF/`biaffine_U`/`pair_w`.
+   - Tổng kích thước: **`135,924` bytes (`132.7 KB` raw)**, giải nén **1 lần** thành `Float32Array` khi load (`~0.7 ms`).
+   - Triển khai **100% TypeScript thuần** ([src/neural/](../../src/neural/)), không ONNX / ExecuTorch / C++ native, giữ tương thích Expo Go & RevoPush OTA.
+
+**Đường dẫn mã nguồn chính:**
+- PyTorch train/export: [neural/char_factors.py](../../neural/char_factors.py), [neural/dataset.py](../../neural/dataset.py), [neural/model.py](../../neural/model.py), [neural/train.py](../../neural/train.py), [neural/quantize_export.py](../../neural/quantize_export.py).
+- Sinh dữ liệu v3 (0% rò rỉ): [scripts/generate-v2.ts](../../scripts/generate-v2.ts).
+- Pure-TS INT8 runtime: [src/neural/types.ts](../../src/neural/types.ts), [src/neural/char-factors.ts](../../src/neural/char-factors.ts), [src/neural/ops.ts](../../src/neural/ops.ts), [src/neural/model.ts](../../src/neural/model.ts), [src/neural/parse-fields.ts](../../src/neural/parse-fields.ts), [src/neural/decode.ts](../../src/neural/decode.ts), [src/neural/disagreement.ts](../../src/neural/disagreement.ts), [src/neural/index.ts](../../src/neural/index.ts), [src/neural/weights.generated.ts](../../src/neural/weights.generated.ts).
+
+---
+
+## 3. Quá trình nghiên cứu thực nghiệm (Iter 1 → Review kép → Iter 3)
+
+### 3.1. Vòng 1 & Vòng 2 (`babc521`) — Chứng minh khả thi & chẩn đoán lệch Zalo
+- **Iter 1** (`35%` pseudo-names, `inline_prose` ít đa dạng): trên hold-out sạch `test_lno_lto` đạt `ALL_F1 = 97.60%`, `NAME_F1 = 99.00%`, nhưng trên `test_neon` chỉ đạt `ValPEM = 50.79%`, `Ph = 96` (mô hình tưởng cụm câu chat Zalo nào lạ cũng là tên người).
+- **Iter 2** (`babc521` — giảm pseudo-names `35% → 15%`, mở rộng hội thoại Zalo): nhảy vọt trên `test_neon` (`ValPEM = 50.79% → 73.82%`, `Ph = 96 → 11`) và `sealed_v2` (`ValPEM = 60.44% → 70.67%`, `Ph = 98 → 27`), nhưng vẫn thua `v0.5 hybrid` `-6.8` đến `-11.3 pp ValPEM`.
+
+### 3.2. Kiểm toán độc lập kép trên `babc521` (`claude-opus-5-6` & `gemini-4-neon`)
+
+Hai phiên review read-only đã **chẩn đoán đúng bản chất** (điểm nghẽn **không** phải kiến trúc mà là lỗi dữ liệu + decoder):
+
+1. **Đính chính metric báo cáo:** Iter 2 từng báo cáo *value-only DEM* (`97.3 / 84.2 / 93.0`) thay vì DEM chính thức của `scripts/evaluate.ts` (`90.54 / 72.26 / 87.84`). Đã chuẩn hóa bằng cách gắn cờ `--neural` trực tiếp vào [scripts/evaluate.ts](../../scripts/evaluate.ts).
+2. **Ảo ảnh `test_lno_lto` & rò rỉ `test_neon`:**
+   - `test_lno_lto` cũ chỉ có 3 template sạch (không `zero_pax`/chat/column paste) và `test_lno` còn trùng âm tiết sau `foldAscii`.
+   - **`test_neon` bị nhiễm `10/100` tin** (gồm `9/32` `zalo_prose`) chứa cụm câu có sẵn trong generator (`generate-v2.ts`).
+3. **Thực nghiệm bác bỏ `HierBiGRU_CRF` (Opus 5.6, 4 epochs, 1 seed, chưa lượng tử hóa):**
+
+| Cấu hình đối chứng | `test_neon` ValPEM | `sealed_v2` ValPEM | `sealed_v1` ValPEM | Kết luận |
+|---|---:|---:|---:|---|
+| `SepCNN` (data Iter 2) | `74.9%` | `69.1%` | `83.1%` | Baseline |
+| **`BiGRU`** (data Iter 2) | `72.3%` | `62.2%` | `85.9%` | **Không thắng ổn định → DỪNG BiGRU** |
+| `SepCNN` + 6 sửa generator | **`79.6%`** | `74.7%` | `85.0%` | Điểm nghẽn là **dữ liệu**, không phải backbone |
+| `SepCNN` + 6 sửa generator + sửa decode | **`79.6%`** | **`78.4%`** | **`86.9%`** | Sát `v0.5 hybrid` (`80.6 / 82.0 / 91.2`) |
+
+4. **Phát hiện đột phá — Dual-Track Disagreement Guard (Opus 5.6):**
+   Khi đối chiếu `v0.5 hybrid` và `Neural AI` (bản Iter 2, chưa sửa gì) trên 700 tin (`neon + v2 + v1`):
+   - `3,330` trường **đồng ý**: tỷ lệ sai **`0.87%`**.
+   - `681` trường **bất đồng**: tỷ lệ sai **`17.8%`**.
+   - Riêng `139` **tên bất đồng**: tỷ lệ sai **`57.6%`** (bắt **`80/99`** tên `accepted` sai của Hybrid!).
+
+5. **Danh sách lỗi P0/P1 đã sửa dứt điểm ở Iter 3 (`0a27e72`):**
+   - **Dữ liệu (`scripts/generate-v2.ts`):** gỡ toàn bộ `7` cụm câu trùng `test_neon` (`overlaps: 0`); `assertDisjoint` kiểm tra **toàn bộ pool** sau `foldAscii`; sửa `, nam`/`, nữ` từ `O → TITLE`; giữ `'Anh'`/`'Sinh'` trong train; thêm `bố/mẹ/con/cháu/em gái/em trai/bác/cậu/dì/a/c/vk/ck`; tách thật `Họ`/`Tên` cho `table_split` (`1,390` mẫu); sinh **`1,791` `NONE` link targets** (trước là `0`); sinh **`13,396` `DATE_OTHER`** (`Ngày cấp`/`DOI`/`EXP`/`HSD` cả **trước & sau** DOB), SĐT & giờ bay `[14:05]`, hóa đơn VAT; trộn `zero_pax_chat`/`contact_only`/`inline_prose`/`column_paste` vào `dev_lno_lto`.
+   - **Parity & Emoji (`char-factors.ts`):** đếm **Unicode code points** (`codePointAt`) khớp Python `len()` cho emoji astral-plane; mở rộng [neural-parity.test.ts](../../test/neural-parity.test.ts) kiểm tra **đủ cả 3 heads + marginals + emoji + safety parsers + chunking**.
+   - **Decoder & Validators (`decode.ts`, `parse-fields.ts`, `validate.ts`):**
+     - Validate `DOB`/`DOC` **trước** khi gán link (chặn SĐT/giờ bay đá văng CCCD/DOB thật).
+     - **1-to-1 greedy bipartite** trên ma trận xác suất Biaffine + **ưu tiên ghép cùng dòng duy nhất** (xóa sạch `Swaps: 1 → 0` do `Đà Nẵng` ở dòng 0 làm lệch `nameOrdinal` trên `rn_test_080`).
+     - Giữ chữ `P` hộ chiếu khi có cue (`HC:`, `Passport`, header bảng); hỗ trợ `P\d{10,12}`, `CCCD\d+`, hộ chiếu chữ/số ngoại quốc (**bắt buộc bắt đầu bằng chữ cái** để chặn tiền VND `2500000D`); nhận cue `CMND`; gắn `BARE_P_PASSPORT_AMBIGUOUS` cho `PE00112233`.
+     - Sửa OCR ngày (`O1/03/1995`, `15//03/1995`) luôn gắn `LOW_CONFIDENCE` (`review`); chặn năm hết hạn tương lai (`15MAR30` không gấp về `1930`); gắn `review` cho `INVALID_DOB` (`29/02/2023`); đồng bộ `CHD_OR_INF_AMBIGUOUS`, `PAX_TYPE_AGE_MISMATCH`, `isFlightDateBoundaryRisk`, lọc tên rỗng, cảnh báo span bị rớt.
+     - Nối `tryParseGds` phía trước (`GDS/SSR DOCS` 100% deterministic) + chia chunk an toàn `>256` tokens (không bao giờ treo `O(T³)`).
+   - **Tối ưu Hermes (`ops.ts`, `model.ts`):** bỏ tính CharCNN trên padding (`0..L-1`, giữ nguyên 100% parity, cắt **~83% FLOPs CharCNN**), tái sử dụng buffer `Uint8Array` (0 cấp phát/token), `hasBlankBetween` đổi sang `O(1)` prefix sum `Int32Array`.
+   - **Demo (`demo/`):** lazy-load weights `133 KB` khi bấm tab `Neural AI`/`So sánh`, debounce `150 ms` khi gõ, cập nhật `AiInfoTab.tsx` theo số đo Iter 3.
+
+---
+
+## 4. Kết quả chính thức Iter 3 (`0a27e72`)
+
+### 4.1. Huấn luyện nội bộ (`train=20,000`, `dev_lno_lto=1,500`, 8 epochs, CPU M2 `10m34s`)
+
+- `dev_lno_lto` EP 08/8: `ALL_F1 = 96.88%`, `NAME_F1 = 92.27%`, `T_GEN = 100.0%`, `T_TYP = 100.0%`, `LINK = 99.4%`.
+- `test_lno`: `ALL_F1 = 98.87%`, `NAME_F1 = 96.19%` (`FP=67, FN=68`), `T_GEN/T_TYP = 100.0%`, **`LINK = 99.9%`**.
+- `test_lto`: `ALL_F1 = 96.48%`, `NAME_F1 = 95.86%`, `T_GEN/T_TYP = 100.0%`, `LINK = 99.1%`.
+- `test_lno_lto`: `ALL_F1 = 93.41%`, `NAME_F1 = 85.80%`, `T_GEN/T_TYP = 100.0%`, `LINK = 99.1%`.
+- `quarantine` (`Bảy`, `Hân`, `Cáp`, `Mùa A ...`, `H'Hen Niê`, `K'Bình`, `O'Sullivan`): `ALL_F1 = 91.91%`, `NAME_F1 = 80.98%`, `T_GEN/T_TYP = 100.0%`, `LINK = 99.2%`.
+
+### 4.2. Benchmark ngoài (`scripts/evaluate.ts`, content-aligned, `0` overlap `test_neon`)
+
+| Tập | Engine | **PEM** | **ValPEM** | **DEM** | **Count** | **Cov** | **FAR** | **Hall / Swaps** | **Ph** | **SurGiv** |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`test_neon`** (`100 / 191`) | `legacy` | `0.52%` | `0.52%` | `64.19%` | `29.00%` | `35.71%` | `52.86%` | `298 / 0` | `141` | `0.0%` |
+| | `hybrid` (`v0.5`) | `71.20%` | `80.63%` | `93.24%` | **`87.00%`** | `88.55%` | **`5.06%`** (49/969) | `0 / 0` | **`16`** | `88.5%` |
+| | **`neural` (Iter 3)** | **`74.35%`** | **`83.77%`** | **`95.27%`** | `78.00%` | **`90.57%`** | `6.09%` (61/1002) | **`0 / 0`** | `25` | **`90.1%`** |
+| | `hyb+gname` | `63.87%` | `80.63%` | `93.24%` | `87.00%` | `87.01%` | `2.27%` (21/925) | `0 / 0` | `16` | `88.5%` |
+| | **`hyb+guard`** | `62.83%` | `80.63%` | `93.24%` | `87.00%` | `85.95%` | **`0.78%`** (7/900) | **`0 / 0`** | `16` | `88.5%` |
+| **`sealed_v2`** (`300 / 450`) | `legacy` | `4.44%` | `5.11%` | `53.96%` | `62.67%` | `43.45%` | `44.66%` | `371 / 3` | `235` | `0.0%` |
+| | `hybrid` (`v0.5`) | `61.56%` | `82.00%` | **`86.59%`** | `90.00%` | **`79.51%`** | `4.47%` (86/1925) | `0 / 0` | `43` | `87.8%` |
+| | **`neural` (Iter 3)** | **`64.22%`** | **`85.11%`** | `85.06%` | **`95.00%`** | `79.46%` | **`2.44%`** (46/1884) | **`0 / 0`** | **`9`** | **`91.8%`** |
+| | `hyb+gname` | `59.56%` | `82.00%` | `86.59%` | `90.00%` | `78.90%` | `2.20%` (41/1866) | `0 / 0` | `43` | `87.8%` |
+| | **`hyb+guard`** | `57.78%` | `82.00%` | `83.23%` | `90.00%` | `76.52%` | **`1.17%`** (21/1791) | **`0 / 0`** | `43` | `87.8%` |
+| **`sealed_v1`** (`300 / 419`) | `legacy` | `10.02%` | `14.08%` | `58.97%` | `73.00%` | `52.04%` | `35.14%` | `322 / 0` | `191` | `0.0%` |
+| | `hybrid` (`v0.5`) | **`58.00%`** | **`91.17%`** | **`93.92%`** | **`96.67%`** | **`81.42%`** | **`1.28%`** (23/1802) | `0 / 0` | **`7`** | `94.7%` |
+| | `neural` (Iter 3) | `56.80%` | `87.59%` | `87.84%` | `94.33%` | `79.77%` | `1.91%` (34/1777) | **`0 / 0`** | `11` | **`95.0%`** |
+| | `hyb+gname` | `55.37%` | `91.17%` | `93.92%` | `96.67%` | `80.78%` | `0.56%` (10/1775) | `0 / 0` | `7` | `94.7%` |
+| | **`hyb+guard`** | `52.51%` | `91.17%` | `88.75%` | `96.67%` | `78.31%` | **`0.29%`** (5/1716) | **`0 / 0`** | `7` | `94.7%` |
+
+**Paired Bootstrap 95% CI (`neural - hybrid`, 2,000 resamples):**
+- `test_neon`: `PEM +3.14 pp [-5.98, +12.97]`, `Cov +2.02 pp [-2.52, +7.07]`, `FAR +1.03 pp`.
+- `sealed_v2`: `PEM +2.67 pp [-1.95, +7.08]`, `Cov -0.04 pp [-2.06, +2.04]`, `FAR -2.03 pp`.
+- `sealed_v1`: `PEM -1.19 pp [-5.39, +3.04]`, `Cov -1.65 pp [-3.85, +0.52]`, `FAR +0.64 pp`.
+
+**Điểm sáng theo slice (`sealed_v2` & `test_neon`):**
+- `test_neon` `zalo_prose`: `PEM 43.2% → 61.4%` (`+18.2 pp` trên câu hoàn toàn không trùng!).
+- `sealed_v2` `adversarial`: `FAR 29.5% → 0.0%`, `Ph 19 → 0`.
+- `sealed_v2` `column_paste`: `FAR 66.7% → 0.0%`, `Ph 7 → 1`.
+- `sealed_v2` `typo_partial`: `PEM 28.0% → 44.0%` (`+16.0 pp`).
+- `sealed_v2` `gds_excel`: `PEM 60.8% → 66.7%`, `Ph 3 → 0`.
+
+### 4.3. Parity, Kích thước, Hiệu năng & Độ tin cậy
+
+- **PNR2 INT8:** `135,924` bytes (`132.7 KB` raw); FP32 ↔ INT8 BIO agreement `99.822%` (`45,380 / 45,461`).
+- **Live 3-head Parity (PyTorch INT8 ↔ Pure-TS, `60` rows `neural_parity.json`):**
+  - Head 1 BIO: **`100.000%` (`2,753 / 2,753`)**, `maxMarg = 2.07e-4`
+  - Head 2 Title: **`119 / 119` (`100.000%`)**, `maxDiff = 8.14e-7`
+  - Head 3 Link: **`340 / 340` (`100.000%`)**, `maxDiff = 1.19e-6`
+- **Độ trễ Node JIT (Apple M2, `test_neon` 100 msgs):** `p50 = 9.58 ms`, `p95 = 17.49 ms`, `mean = 10.17 ms` (giảm từ `17.59 / 32.71 ms` trước tối ưu padding CharCNN).
+- **Danh sách lớn (safe chunking ≤ 256 tokens/chunk):** `200` khách → `200/200 pax` trong `622 ms`.
+- **Tests & Build:** `npm run typecheck` (0 lỗi), `TZ=UTC` + `TZ=America/New_York` (`56/56 PASS`), `hermesc` (`28/28` module 0 lỗi), `demo/` iOS export (`635 modules → 1.9 MB .hbc`, 0 lỗi).
+
+---
+
+## 5. Lệnh tái lập toàn bộ (Reproducibility)
+
+```bash
+# 1. Sinh dữ liệu Track B v3 (0% leakage sau foldAscii)
+node scripts/generate-v2.ts
+
+# 2. Huấn luyện HierSepCNN_CRF trên CPU (20K train, 8 epochs ~10m30s trên M2)
+training/.venv/bin/python -u neural/train.py --arch sepcnn --seed 42 --epochs 8 --batch-size 64 --lr 3e-3 --device cpu
+
+# 3. Lượng tử hóa PNR2 INT8 & xuất weights.generated.ts + fixture parity 3 heads
+training/.venv/bin/python neural/quantize_export.py --ckpt artifacts/neural/sepcnn_seed42.pt
+
+# 4. Kiểm chứng TypeScript, 3-head parity, 2 múi giờ, Hermes
+npm run typecheck
+TZ=UTC npm test && TZ=America/New_York npm test
+bash scripts/check-hermes.sh
+
+# 5. Benchmark content-aligned (Hybrid vs Neural AI vs Dual-Track Guard)
+node scripts/evaluate.ts --set test_neon --neural --compare --guard --slices
+node scripts/evaluate.ts --set sealed_v2 --neural --compare --guard --slices
+node scripts/evaluate.ts --set sealed --neural --compare --guard
+```
+
+---
+
+## 6. Giới hạn trung thực & Tiêu chí lên mặc định (Pre-registered Gates)
+
+**Giới hạn còn lại:**
+- Khoảng tin cậy bootstrap 95% của `PEM diff` trên cả 3 tập vẫn cắt qua `0` (cỡ mẫu 100–300 tin giả lập chưa đủ sức mạnh thống kê).
+- Chưa đo được latency release **Hermes trên máy Android yếu thật** (proxy Node 24 `--jitless` trước tối ưu ở `babc521` từng đo `333 ms p50 / 574 ms p95`; Node 24 `--jitless` không nạp được WASM strip-types nên cần transpile JS để đo lại hoặc đo trực tiếp trên device).
+- Một số dòng số đơn không nhãn (`ma don #452198`, `84909876543`, `079086121616` cạnh `12A`) và tên nối chấm (`VU.THI.HUONG.MRS`) còn bỏ sót `DOC` (kéo `DEM` trên `sealed_v1` còn `87.84%` vs `93.92%` của `hybrid`).
+- Chưa chạy multi-seed stability (3 seeds) và chưa có **`real_heldout`** thật.
+
+**Tiêu chí bắt buộc để chuyển `Neural AI` (hoặc `Hybrid + Guard`) thành mặc định LBA:**
+1. **`real_heldout` ≥ 200–500 tin nhắn đại lý thật** đã ẩn danh & consent (không dùng để tinh chỉnh generator/rule).
+2. **`PEM` ≥ `v0.5 hybrid` + 2.0 pp** với cận dưới 95% CI > 0, `FAR` ≤ `v0.5 hybrid`, `0` gán chéo DOB/DOC, `0` ngày cấp/hết hạn thành DOB `accepted`.
+3. **Đo thực tế Android release Hermes:** `p95 ≤ 100 ms` cho tin nhắn 50 tokens (hoặc chạy bất đồng bộ nền cho `Dual-Track Guard`).
+4. **Ổn định qua ≥ 3 seeds** và parity PyTorch ↔ Pure-TS ≥ `99.9%` trên cả 3 heads.
