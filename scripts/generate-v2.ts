@@ -448,6 +448,7 @@ type LayoutFamily =
   | 'table_pipe'
   | 'table_split'
   | 'column_paste'
+  | 'multi_msg_paste'
   | 'zero_pax_chat'
   | 'contact_only'
   | 'noisy_header_only';
@@ -546,27 +547,29 @@ function buildSample(
   if (layoutMode === 'lto') {
     family = pick(rng, ['labeled_block_rev', 'table_csv_split', 'bracket_inline'] as const);
   } else if (layoutMode === 'dev_mixed') {
-    // Honest dev set mixing held-out layouts + realistic Zalo prose, negatives, column pastes
+    // Honest dev set mixing held-out layouts + realistic Zalo prose, negatives, column pastes, multi-message pastes
     const r = rng();
-    if (r < 0.10) family = 'zero_pax_chat';
-    else if (r < 0.15) family = 'contact_only';
-    else if (r < 0.35) family = 'labeled_block_rev';
-    else if (r < 0.52) family = 'table_csv_split';
-    else if (r < 0.66) family = 'bracket_inline';
-    else if (r < 0.84) family = 'inline_prose';
+    if (r < 0.08) family = 'zero_pax_chat';
+    else if (r < 0.12) family = 'contact_only';
+    else if (r < 0.28) family = 'labeled_block_rev';
+    else if (r < 0.42) family = 'table_csv_split';
+    else if (r < 0.54) family = 'bracket_inline';
+    else if (r < 0.68) family = 'inline_prose';
+    else if (r < 0.86) family = 'multi_msg_paste';
     else family = 'column_paste';
   } else {
     const r = rng();
-    if (r < 0.10) family = 'zero_pax_chat';
-    else if (r < 0.14) family = 'contact_only';
-    else if (r < 0.17) family = 'noisy_header_only';
-    else if (r < 0.34) family = 'single_line_delim';
-    else if (r < 0.58) family = 'inline_prose';
-    else if (r < 0.70) family = 'labeled_block';
-    else if (r < 0.77) family = 'table_tsv';
-    else if (r < 0.83) family = 'table_pipe';
-    else if (r < 0.90) family = 'table_split';
-    else family = 'column_paste';
+    if (r < 0.08) family = 'zero_pax_chat';
+    else if (r < 0.12) family = 'contact_only';
+    else if (r < 0.14) family = 'noisy_header_only';
+    else if (r < 0.27) family = 'single_line_delim';
+    else if (r < 0.44) family = 'inline_prose';
+    else if (r < 0.53) family = 'labeled_block';
+    else if (r < 0.59) family = 'table_tsv';
+    else if (r < 0.64) family = 'table_pipe';
+    else if (r < 0.70) family = 'table_split';
+    else if (r < 0.77) family = 'column_paste';
+    else family = 'multi_msg_paste';
   }
 
   const nameLabels = layoutMode === 'lto' ? LTO_LABELS_NAME : TRAIN_LABELS_NAME;
@@ -848,6 +851,160 @@ function buildSample(
           if (p > 0) tb.add('\n');
           tb.addSpan(applyTextStyle(docs[p], style), 'DOC', p);
         }
+      }
+    }
+  } else if (family === 'multi_msg_paste') {
+    // Multi-message copy-paste simulation (2-5 sequential Zalo/Messenger/forwarded bubbles in ONE submit!)
+    // Sender names & chatter phrases intentionally disjoint from `data/realistic/multi_msg_paste.jsonl`!
+    const useTimestamps = chance(rng, 0.72);
+    const useForwardMarkers = !useTimestamps || chance(rng, 0.35);
+    const senderShort = pick(rng, [
+      () => genName(rng, nameSplit).split(' ').slice(-2).join(' '),
+      () => pick(rng, ['Chị Yến', 'Anh Bình', 'Cô Mai', 'Em Khánh', 'Đại lý Hoa Mai', 'Hồng Phúc Travel', 'Tuấn Vũ', 'Khách lẻ']),
+    ])();
+    let hh = 7 + Math.floor(rng() * 14);
+    let mm = Math.floor(rng() * 45);
+    const addBubblePrefix = () => {
+      if (useForwardMarkers && chance(rng, 0.35)) {
+        tb.add(pick(rng, ['=== Tin gửi lại ===\n', '>>> Nội dung chuyển tiếp:\n', '[Chuyển tiếp]\n', '---\n']));
+      }
+      if (!useTimestamps) return;
+      mm += 1 + Math.floor(rng() * 5);
+      if (mm >= 60) { mm -= 60; hh = (hh + 1) % 24; }
+      const ts = `${pad2(hh)}:${pad2(mm)}`;
+      const fmt = rng();
+      if (fmt < 0.42) {
+        tb.add(`[${ts}] `);
+        tb.addSpan(applyTextStyle(senderShort, style), 'CONTACT_NAME', -1);
+        tb.add(': ');
+      } else if (fmt < 0.72) {
+        tb.addSpan(applyTextStyle(senderShort, style), 'CONTACT_NAME', -1);
+        tb.add(` (${ts}): `);
+      } else if (fmt < 0.88) {
+        tb.add(`[${pad2(1 + Math.floor(rng() * 28))}/11/2026 ${ts}] `);
+        tb.addSpan(applyTextStyle(senderShort, style), 'CONTACT_NAME', -1);
+        tb.add(':\n');
+      } else {
+        tb.add(`${ts} - `);
+        tb.addSpan(applyTextStyle(senderShort, style), 'CONTACT_NAME', -1);
+        tb.add(': ');
+      }
+    };
+
+    const sepBetween = () => (chance(rng, 0.55) ? '\n\n' : '\n');
+    // Bubble 0: realistic flight / group opener chatter (all `O` except flight date `DATE_OTHER`)
+    if (chance(rng, 0.82)) {
+      addBubblePrefix();
+      const route = genRoute(rng);
+      const dt = genDateStr(rng, 2026, 2026);
+      const openerChoice = pick(rng, [
+        () => {
+          tb.add(applyTextStyle(`Em ơi hỏi giá ${route} ngày `, style));
+          tb.addSpan(dt, 'DATE_OTHER', -1);
+          tb.add(applyTextStyle(` tầm ${6 + Math.floor(rng() * 14)}h ${pick(rng, ['sáng', 'chiều', 'tối'])} nhé`, style));
+        },
+        () => {
+          tb.add(applyTextStyle(`Chốt nhóm đi ${pick(rng, ['Huế', 'Phú Quốc', 'Đà Lạt', 'Quy Nhơn', 'Bangkok', 'Tokyo'])} `, style));
+          tb.addSpan(dt, 'DATE_OTHER', -1);
+          tb.add(applyTextStyle(`, danh sách gồm:`, style));
+        },
+        () => {
+          tb.add(applyTextStyle(`Giá ${(1 + Math.floor(rng() * 3))}.500.000đ/vé chuyến ${pick(rng, ['VN', 'VJ', 'QH'])}${100 + Math.floor(rng() * 800)} `, style));
+          tb.addSpan(dt, 'DATE_OTHER', -1);
+          tb.add(applyTextStyle(` lúc ${genTime(rng)} ok chưa bạn?`, style));
+        },
+      ]);
+      openerChoice();
+      tb.add(sepBetween());
+    }
+
+    // 2 to 4 passengers across sequential bubbles (optionally mixing prose + labeled block + split table!)
+    const nBubbles = 2 + Math.floor(rng() * 2);
+    let paxIdx = 0;
+    for (let bi = 0; bi < nBubbles; bi++) {
+      if (bi > 0) tb.add(sepBetween());
+      const mode = rng();
+      if (mode < 0.22 && bi > 0) {
+        // Embedded 2-row split TSV table bubble!
+        const hdr = ['STT', 'Họ', 'Tên', 'Giới tính', 'Ngày sinh', 'Số giấy tờ'].join('\t');
+        tb.add(applyTextStyle(hdr, style) + '\n');
+        for (let r = 0; r < 2; r++) {
+          if (r > 0) tb.add('\n');
+          const p = paxIdx++;
+          const nm = genName(rng, nameSplit);
+          const [sur, giv] = splitVnSurname(nm);
+          const gMale = chance(rng, 0.5);
+          tb.add(`${p + 1}\t`);
+          tb.addSpan(applyTextStyle(giv ? `${sur}\t${giv}` : sur, style), 'NAME', p);
+          if (!giv) tb.add('\t');
+          tb.add('\t');
+          tb.addSpan(applyTextStyle(gMale ? 'Nam' : 'Nữ', style), 'TITLE', p, { titleGender: gMale ? 1 : 2, titleType: 0 });
+          tb.add('\t');
+          tb.addSpan(genDateStr(rng, 1965, 2022), 'DOB', p);
+          tb.add('\t');
+          tb.addSpan(genDocStr(rng), 'DOC', p);
+        }
+      } else if (mode < 0.42) {
+        // Embedded labeled block bubble
+        addBubblePrefix();
+        const p = paxIdx++;
+        const gMale = chance(rng, 0.5);
+        tb.add(applyTextStyle(`Khách ${p + 1}:\nHọ tên: `, style));
+        tb.addSpan(applyTextStyle(genName(rng, nameSplit), style), 'NAME', p);
+        tb.add(applyTextStyle(`\nGT: `, style));
+        tb.addSpan(applyTextStyle(gMale ? 'Nam' : 'Nữ', style), 'TITLE', p, { titleGender: gMale ? 1 : 2, titleType: 0 });
+        tb.add(applyTextStyle(`\nNgày sinh: `, style));
+        tb.addSpan(genDateStr(rng, 1965, 2023), 'DOB', p);
+        if (chance(rng, 0.85)) {
+          tb.add(applyTextStyle(`\n${pick(rng, TRAIN_LABELS_DOC)} `, style));
+          tb.addSpan(genDocStr(rng), 'DOC', p);
+        }
+        if (chance(rng, 0.35)) {
+          tb.add('\n');
+          addDistractorDate(rng, tb, style, chance(rng, 0.5));
+        }
+      } else {
+        // Sequential chat bubble with 1 passenger (or follow-up "thêm ..." / "cùng ...")
+        addBubblePrefix();
+        const p = paxIdx++;
+        if (bi > 0 && chance(rng, 0.55)) {
+          tb.add(applyTextStyle(pick(rng, ['bổ sung thêm ', 'với ', 'cùng ', 'thêm ']), style));
+        }
+        const t = chance(rng, 0.2) ? pick(rng, ZALO_SHORT_TITLES) : pick(rng, TITLES);
+        tb.addSpan(applyTextStyle(t.text, style), 'TITLE', p, { titleGender: t.gender, titleType: t.type });
+        tb.add(' ');
+        tb.addSpan(applyTextStyle(genName(rng, nameSplit), style), 'NAME', p);
+        if (chance(rng, 0.25)) {
+          tb.add(', ');
+          const gm = chance(rng, 0.5);
+          tb.addSpan(applyTextStyle(gm ? 'nam' : 'nữ', style), 'TITLE', p, { titleGender: gm ? 1 : 2, titleType: 0 });
+        }
+        tb.add(applyTextStyle(pick(rng, [' sinh ', ' ns ', ' sn ', ' - ', ', ']), style));
+        tb.addSpan(genDateStr(rng, 1965, 2025), 'DOB', p);
+        if (chance(rng, 0.78)) {
+          tb.add(applyTextStyle(pick(rng, [' CCCD ', ' cccd ', ' HC: ', ' Passport: ', ' - HC ']), style));
+          tb.addSpan(genDocStr(rng), 'DOC', p);
+        }
+        if (chance(rng, 0.25)) {
+          tb.add(applyTextStyle(pick(rng, [' nha em', ' luôn giúp anh', ' nhé']), style));
+        }
+      }
+    }
+
+    // Trailing chatter / contact / VAT footer bubble
+    if (chance(rng, 0.85)) {
+      tb.add(sepBetween());
+      if (chance(rng, 0.35)) {
+        const co = pick(rng, ['Công ty TNHH Hải Âu', 'Cty CP Vận Tải Nam Á', 'DN Tư Nhân Tân Phát']);
+        const mst = String(Math.floor(rng() * 900_000_000) + 100_000_000) + String(Math.floor(rng() * 10));
+        tb.add(applyTextStyle(`Xuất hóa đơn ${co}, MST ${mst}`, style));
+      } else {
+        addBubblePrefix();
+        tb.add(applyTextStyle(pick(rng, [
+          `Xong báo giá qua sđt ${genPhone(rng)} nha, không cần hành lý`,
+          `Cảm ơn bạn, xuất vé gửi mail ${genPhone(rng)} nhé`,
+          `Giữ chỗ giúp mình trước ${genTime(rng)} nha`,
+        ]), style));
       }
     }
   } else if (family === 'bracket_inline') {

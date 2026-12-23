@@ -183,3 +183,45 @@ node scripts/evaluate.ts --set sealed --neural --compare --guard
 2. **`PEM` ≥ `v0.5 hybrid` + 2.0 pp** với cận dưới 95% CI > 0, `FAR` ≤ `v0.5 hybrid`, `0` gán chéo DOB/DOC, `0` ngày cấp/hết hạn thành DOB `accepted`.
 3. **Đo thực tế Android release Hermes:** `p95 ≤ 100 ms` cho tin nhắn 50 tokens (hoặc chạy bất đồng bộ nền cho `Dual-Track Guard`).
 4. **Ổn định qua ≥ 3 seeds** và parity PyTorch ↔ Pure-TS ≥ `99.9%` trên cả 3 heads.
+
+---
+
+## 7. Mở rộng: Benchmark dán gộp đa tin (`multi_msg_paste`) & LLM Data-Distillation (`160` case)
+
+Nhằm phản ánh đúng hành vi thực tế của đại lý (copy 3–7 bong bóng Zalo/Messenger và dán **một lần** vào ô Quick Input), chúng tôi đã bổ sung **3 bộ benchmark mù mới (`280` mẫu / `702` hành khách)** — nâng tổng quy mô đánh giá lên **`980` mẫu / `1,762` hành khách**:
+
+- [data/realistic/multi_msg_paste.jsonl](../../data/realistic/multi_msg_paste.jsonl) (`120` mẫu gộp / `357` pax): 6 pattern copy-paste (header `[HH:MM] Sender:`, trộn chat + labeled block + bảng tách `Họ/Tên` + VAT, tin chuyển tiếp `---`, `ck`/`vk`/`con`, tên dân tộc + nước ngoài + GDS `1.1`).
+- [data/distill/opus_hard_cases.jsonl](../../data/distill/opus_hard_cases.jsonl) (`80` mẫu / `170` pax, **Claude Opus 5.6** biên soạn độc lập, `0` lỗi schema/tuổi/CCCD): bẫy số tài khoản 12 số giả CCCD, MST cá nhân, tự sửa năm sinh/đổi hộ chiếu/bỏ khách qua tin trích dẫn, `Ông Ông Vĩnh Bảy`, `Nguyễn Sinh Nam sinh ... nam`, `HO CHIEU ANH MS`, raw Amadeus 2 khách/dòng `/P1`.
+- [data/distill/neon_hard_cases.jsonl](../../data/distill/neon_hard_cases.jsonl) (`80` mẫu / `175` pax, **Gemini 4 Neon** biên soạn độc lập, `0` lỗi schema/tuổi/CCCD): biên tuổi chính xác `2014-08-20`/`2014-08-21`/`2024-08-20`/`2026-01-03`, thread 7 bong bóng 3 người gửi, sửa/thay khách đa tin, tên 6 từ `CÔNG TẰNG TÔN NỮ NGUYỆT ÁNH`, `Mùa` vừa làm họ vừa làm tên, OCR lỗi & `29/02/2023`.
+
+### 7.1. So sánh trung thực: `v0.5 hybrid` vs `Iter 3` (đang ship) vs `Iter 4` (23% `multi_msg_paste`, dừng EP 03/8)
+
+| Bộ benchmark (`msgs / pax`) | Engine | **PEM** | **ValPEM** | **DEM** | **Cov** | **FAR** | **Hall / Swaps** | **Ph** | **SurGiv** |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`test_neon`** (`100 / 191`) | `hybrid` | `71.20%` | `80.63%` | `93.24%` | `88.55%` | `5.06%` | `0 / 0` | `16` | `88.5%` |
+| | **Iter 3** *(ship)* | **`74.35%`** | **`83.77%`** | **`95.27%`** | **`90.57%`** | `6.09%` | `0 / 0` | `25` | **`90.1%`** |
+| | Iter 4 *(ablation)* | `70.68%` | `78.53%` | `89.19%` | `87.49%` | `5.90%` | `0 / 0` | `23` | `86.4%` |
+| **`sealed_v2`** (`300 / 450`) | `hybrid` | `61.56%` | `82.00%` | **`86.59%`** | **`79.51%`** | `4.47%` | `0 / 0` | `43` | `87.8%` |
+| | **Iter 3** *(ship)* | **`64.22%`** | **`85.11%`** | `85.06%` | `79.46%` | **`2.44%`** | `0 / 0` | **`9`** | **`91.8%`** |
+| | Iter 4 *(ablation)* | `61.56%` | `81.56%` | `83.84%` | `77.91%` | `3.48%` | `0 / 0` | `17` | `88.7%` |
+| **`sealed_v1`** (`300 / 419`) | `hybrid` | **`58.00%`** | **`91.17%`** | **`93.92%`** | **`81.42%`** | **`1.28%`** | `0 / 0` | **`7`** | `94.7%` |
+| | **Iter 3** *(ship)* | `56.80%` | `87.59%` | `87.84%` | `79.77%` | `1.91%` | `0 / 0` | `11` | **`95.0%`** |
+| | Iter 4 *(ablation)* | `51.79%` | `83.53%` | `80.55%` | `76.06%` | `2.75%` | `0 / 0` | `19` | `93.3%` |
+| **`multi_msg_paste`** (`120 / 357`) | `hybrid` | `51.82%` | `70.87%` | `77.00%` | `74.41%` | `9.80%` | `0 / 0` | `60` | `74.2%` |
+| | **Iter 3** *(ship)* | `74.79%` | `80.67%` | `88.33%` | `93.29%` | `10.29%` | `0 / 0` | `110` | `90.8%` |
+| | **Iter 4** *(ablation)* | **`79.83%`** | **`84.03%`** | **`90.67%`** | **`95.32%`** | **`4.21%`** | `0 / 0` | **`20`** | **`92.4%`** |
+| **`opus_hard_cases`** (`80 / 170`) | `hybrid` | `41.18%` | `61.76%` | `61.84%` | `57.35%` | `27.72%` | `0 /` **`1`** | `153` | `73.2%` |
+| | **Iter 3** *(ship)* | **`53.53%`** | **`62.94%`** | `73.03%` | **`73.59%`** | `28.40%` | **`0 / 0`** | `151` | **`79.2%`** |
+| | Iter 4 *(ablation)* | `49.41%` | `60.59%` | **`75.00%`** | `72.97%` | `28.71%` | **`0 / 0`** | **`145`** | **`79.2%`** |
+| **`neon_hard_cases`** (`80 / 175`) | `hybrid` | `48.57%` | **`70.29%`** | `66.88%` | `63.31%` | `23.77%` | `0 /` **`1`** | `133` | `78.3%` |
+| | **Iter 3** *(ship)* | **`61.14%`** | `67.43%` | `79.87%` | **`79.16%`** | **`18.48%`** | **`0 / 0`** | `85` | **`82.9%`** |
+| | Iter 4 *(ablation)* | `57.71%` | `64.00%` | **`80.52%`** | `76.77%` | `18.69%` | **`0 / 0`** | **`83`** | `79.4%` |
+
+**Quan sát khoa học & quyết định giữ checkpoint:**
+- **Iter 3** thắng **`v0.5 hybrid` có ý nghĩa thống kê (`CI_lo > 0`) trên cả 3 bộ mù mới:**
+  - `multi_msg_paste`: **`+22.97 pp`** (`95% CI: [+16.20, +30.14]`)
+  - `opus_hard_cases`: **`+12.35 pp`** (`95% CI: [+2.20, +23.30]`)
+  - `neon_hard_cases`: **`+12.57 pp`** (`95% CI: [+0.57, +25.71]`)
+  - Giữ **`Hall = 0, Swaps = 0` trên toàn bộ `1,762` khách** (trong khi `v0.5 hybrid` dính `2` lỗi tráo khách trên `opus` & `neon`).
+- **Iter 4** chứng minh học header đa tin Zalo giúp `multi_msg_paste` nhảy vọt (`PEM 74.79% → 79.83%`, **`Ph 110 → 20` (-82%)**, `FAR 10.29% → 4.21%`), **nhưng** do tỷ lệ `multi_msg_paste` quá cao (`23%`) làm loãng `single_line_delim`/`inline_prose` và `dev_lno_lto` dừng sớm ở EP 03/8 nên `sealed_v1` tụt `-5.01 pp` (`CI [-10.87, -1.89]`).
+- **Quyết định chuẩn nghiên cứu:** Giữ **Iter 3** làm `src/neural/weights.generated.ts` được ship trên `main` (thắng **5/6** bộ benchmark). **Iter 5** tiếp theo nên trộn tỷ lệ cân bằng (`10–12%` `multi_msg_paste` + `single_line_delim`/`inline_prose` đầy đủ + bỏ early pick EP 03/8 hoặc train 10–12 epochs + tách rõ `distill_train` / `distill_sealed` nếu dùng case từ Opus/Neon để train!).

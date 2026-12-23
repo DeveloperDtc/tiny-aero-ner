@@ -400,6 +400,7 @@ function loadSet(name: string): DatasetRecord[] {
     sealed: join(process.cwd(), 'data', 'sealed.jsonl'),
     sealed_v2: join(process.cwd(), 'data', 'sealed_v2.jsonl'),
     test_neon: join(process.cwd(), 'data', 'realistic', 'test_neon.jsonl'),
+    multi_msg_paste: join(process.cwd(), 'data', 'realistic', 'multi_msg_paste.jsonl'),
     unseen: join(process.cwd(), 'data', 'generated', 'test_unseen.jsonl'),
     dev_syn: join(process.cwd(), 'data', 'generated', 'dev_syn.jsonl'),
   };

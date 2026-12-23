@@ -53,15 +53,20 @@ const safeRes = applyDisagreementGuard(ruleRes, aiRes);
 
 ## 4. Thử nhanh trên App Demo & Chạy benchmark
 
-- **App Demo Expo:** `cd demo && npx expo start` → mở app → bấm tab **`Neural AI`** hoặc **`So sánh`** (mô hình `133 KB` chỉ được nạp khi bạn bấm vào 2 tab này, và gõ phím đã debounce `150 ms`).
-- **Xem số liệu mới nhất ngay trên terminal:**
+- **App Demo Expo:** `cd demo && npx expo start` → mở app → bấm tab **`Neural AI`** hoặc **`So sánh`** (có sẵn 2 preset mới: **`Paste nhiều tin Zalo`** và **`Gộp chat + bảng + GDS`**; mô hình `133 KB` chỉ được nạp khi bạn bấm vào 2 tab này, gõ phím debounce `150 ms`).
+- **Xem số liệu mới nhất ngay trên terminal (tổng `980` mẫu / `1,762` khách):**
 
 ```bash
-npm test                                                              # 56 tests (gồm 3-head parity & emoji)
-node scripts/evaluate.ts --set test_neon --neural --compare --guard   # So sánh trên 100 tin Zalo
-node scripts/evaluate.ts --set sealed_v2 --neural --compare --guard   # So sánh trên 300 tin khó
-node scripts/evaluate.ts --set sealed --neural --compare --guard      # So sánh trên 300 tin sealed v1
+npm test                                                                          # 56 tests (3-head parity & emoji)
+node scripts/evaluate.ts --set test_neon --neural --compare --guard               # 100 tin Zalo
+node scripts/evaluate.ts --set sealed_v2 --neural --compare --guard               # 300 tin khó
+node scripts/evaluate.ts --set sealed --neural --compare --guard                  # 300 tin sealed v1
+node scripts/evaluate.ts --set multi_msg_paste --neural --compare --guard         # 120 mẫu dán gộp nhiều tin
+node scripts/evaluate.ts --set data/distill/opus_hard_cases.jsonl --neural --compare --guard  # 80 case siêu khó (Opus 5.6)
+node scripts/evaluate.ts --set data/distill/neon_hard_cases.jsonl --neural --compare --guard  # 80 case siêu khó (Gemini 4 Neon)
 ```
+
+> **Lưu ý chọn checkpoint:** Bản đang ship trên `main` là **Iter 3** (thắng **5/6** bộ benchmark, vượt `Rule v0.5` **`+12.4` đến `+23.0 pp PEM`** trên 3 bộ mù mới với **`0` bịa dữ liệu / `0` tráo khách**). Kết quả thực nghiệm **Iter 4** (`multi_msg_paste` lên `79.8%` / `Ph 20`, nhưng `sealed_v1` tụt nhẹ do tỷ lệ trộn 23% quá cao và dừng sớm EP 03/8) được ghi minh bạch ở mục 7 tài liệu nghiên cứu để làm **Iter 5** cân bằng hơn.
 
 ---
 
