@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -11,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   createNerRunner,
   isNitroAvailable,
@@ -206,6 +206,14 @@ function nowMs(): number {
 }
 
 export default function App() {
+  return (
+    <SafeAreaProvider>
+      <AppContent />
+    </SafeAreaProvider>
+  );
+}
+
+function AppContent() {
   const [tab, setTab] = useState<MainTab>('demo');
   const [mode, setMode] = useState<EngineMode>('hybrid');
   const [selectedPresetId, setSelectedPresetId] = useState<string>(
@@ -215,6 +223,12 @@ export default function App() {
   const [debouncedText, setDebouncedText] = useState<string>(
     DEMO_PRESETS[1].text
   );
+  const scrollRef = useRef<ScrollView>(null);
+
+  const handleTabChange = (nextTab: MainTab) => {
+    setTab(nextTab);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  };
 
   useEffect(() => {
     const id = setTimeout(() => setDebouncedText(text), 150);
@@ -254,7 +268,7 @@ export default function App() {
   const activeV2 = mode === 'hybrid' ? activeHybrid : activeNeural;
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <StatusBar barStyle="dark-content" />
       <KeyboardAvoidingView
         style={styles.flex}
@@ -271,7 +285,7 @@ export default function App() {
           </View>
           <View style={styles.topTabs}>
             <Pressable
-              onPress={() => setTab('demo')}
+              onPress={() => handleTabChange('demo')}
               style={[styles.topTab, tab === 'demo' && styles.topTabActive]}
             >
               <Text
@@ -284,7 +298,7 @@ export default function App() {
               </Text>
             </Pressable>
             <Pressable
-              onPress={() => setTab('info')}
+              onPress={() => handleTabChange('info')}
               style={[styles.topTab, tab === 'info' && styles.topTabActive]}
             >
               <Text
@@ -300,6 +314,7 @@ export default function App() {
         </View>
 
         <ScrollView
+          ref={scrollRef}
           style={styles.flex}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"

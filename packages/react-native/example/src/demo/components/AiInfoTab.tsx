@@ -118,47 +118,72 @@ export function AiInfoTab() {
       <View style={styles.infoCard}>
         <Text style={styles.infoTitle}>Kiến trúc & Hiệu năng</Text>
         <Text style={styles.infoText}>
-          •{' '}
-          <Text style={styles.bold}>
-            107,423 tham số · 132.7 KB INT8 (`PNR2`):
-          </Text>{' '}
-          Factored CharCNN (giữ nguyên dấu tiếng Việt `Hân ≠ hạn` + fix emoji
+          • <Text style={styles.bold}>107,423 tham số · 132.7 KB INT8 </Text>
+          <Text style={styles.mono}>(PNR2)</Text>
+          <Text style={styles.bold}>:</Text> Factored CharCNN (giữ nguyên dấu
+          tiếng Việt <Text style={styles.mono}>Hân ≠ hạn</Text> + fix emoji
           code-point) → 6 block Depthwise-Separable Dilated CNN → BIO-CRF +
           TitleAttr + Biaffine 32d.
         </Text>
         <Text style={styles.infoText}>
-          • <Text style={styles.bold}>Độ trễ Node JIT (test_neon):</Text> `p50 =
-          9.58 ms`, `p95 = 17.49 ms` sau khi bỏ tính thừa CharCNN trên padding
-          (~83% FLOPs CharCNN).
+          • <Text style={styles.bold}>Độ trễ Native C++20 (-O3 arm64):</Text>{' '}
+          <Text style={styles.mono}>p50 = 0.598 ms</Text> compute /{' '}
+          <Text style={styles.mono}>0.628 ms</Text> full{' '}
+          <Text style={styles.mono}>inferJson</Text> (
+          <Text style={styles.mono}>p95 = 1.142 ms</Text>), nhanh hơn{' '}
+          <Text style={styles.bold}>13.2–13.9×</Text> Node V8 JIT (60 rows × 20
+          passes). Bản Debug <Text style={styles.mono}>-O0</Text> trên iOS
+          Simulator chạy khoảng <Text style={styles.mono}>7–23 ms</Text> kernel.
+        </Text>
+        <Text style={styles.infoText}>
+          • <Text style={styles.bold}>Độ trễ Node JIT (test_neon):</Text>{' '}
+          <Text style={styles.mono}>p50 = 9.58 ms</Text>,{' '}
+          <Text style={styles.mono}>p95 = 17.49 ms</Text> sau khi bỏ tính thừa
+          CharCNN trên padding (~83% FLOPs CharCNN).
         </Text>
         <Text style={styles.infoText}>
           • <Text style={styles.bold}>An toàn nghiệp vụ xác định:</Text> giữ
-          nguyên `tryParseGds` (GDS/SSR DOCS), toán lịch/tuổi hàng không, kiểm
-          tra CCCD 07/2016, giữ chữ `P` khi có cue hộ chiếu, chặn tiền VND
-          (`2500000D`) và năm hết hạn tương lai (`15MAR30`).
+          nguyên <Text style={styles.mono}>tryParseGds</Text> (GDS/SSR DOCS),
+          toán lịch/tuổi hàng không, kiểm tra CCCD 07/2016, giữ chữ{' '}
+          <Text style={styles.mono}>P</Text> khi có cue hộ chiếu, chặn tiền VND
+          (<Text style={styles.mono}>2500000D</Text>) và năm hết hạn tương lai (
+          <Text style={styles.mono}>15MAR30</Text>).
         </Text>
         <Text style={styles.infoText}>
-          • <Text style={styles.bold}>Dual-Track Guard:</Text> trên `test_neon`
-          giảm FAR `5.06% → 0.78%`, trên `sealed_v1` giảm `1.28% → 0.29%`.
+          • <Text style={styles.bold}>Dual-Track Guard (Iter 5):</Text> trên{' '}
+          <Text style={styles.mono}>test_neon</Text> giảm FAR{' '}
+          <Text style={styles.mono}>5.06% → 0.45%</Text>, trên{' '}
+          <Text style={styles.mono}>sealed_v1</Text> giảm{' '}
+          <Text style={styles.mono}>1.28% → 0.30%</Text>, trên{' '}
+          <Text style={styles.mono}>multi_msg_paste</Text> giảm{' '}
+          <Text style={styles.mono}>9.80% → 1.26%</Text>, trên{' '}
+          <Text style={styles.mono}>neon_hard_cases</Text> giảm{' '}
+          <Text style={styles.mono}>23.77% → 4.13%</Text>.
         </Text>
       </View>
 
       <View style={styles.infoCard}>
         <Text style={styles.infoTitle}>Bước tiếp theo để lên Production</Text>
         <Text style={styles.infoText}>
-          • Hiện mặc định SDK (`src/hybrid.ts`) vẫn giữ{' '}
-          <Text style={styles.bold}>Rule v0.5 (0 KB model)</Text>; Neural AI nằm
-          riêng tại `src/neural/index.ts` (lazy-loaded trong demo).
+          • Hiện mặc định SDK (<Text style={styles.mono}>src/hybrid.ts</Text>)
+          vẫn giữ <Text style={styles.bold}>Rule v0.5 (0 KB model)</Text>;
+          Neural AI nằm riêng tại{' '}
+          <Text style={styles.mono}>src/neural/index.ts</Text> (lazy-loaded
+          trong demo).
         </Text>
         <Text style={styles.infoText}>
-          • Cần thu thập{' '}
+          • Các số liệu trên là benchmark tổng hợp / AI-authored (0 tin nhắn đại
+          lý thật). Cần thu thập{' '}
           <Text style={styles.bold}>200–500 tin nhắn đại lý thật</Text> đã ẩn
           danh và đo độ trễ trên Android release Hermes thật trước khi chuyển
           mặc định.
         </Text>
         <Text style={styles.infoText}>
-          • Thư viện `@datacomvn/tiny-aero-ner` chạy độc lập, hỗ trợ Web,
-          Node.js và React Native (Pure-TS + Nitro C++).
+          • Thư viện <Text style={styles.mono}>@datacomvn/tiny-aero-ner</Text>{' '}
+          tập trung cho{' '}
+          <Text style={styles.bold}>React Native (Nitro C++20)</Text>; Web có
+          thể dùng trực tiếp file{' '}
+          <Text style={styles.mono}>models/hiersepcnn-v1/model.pnr2</Text>.
         </Text>
       </View>
     </View>
@@ -229,4 +254,10 @@ const styles = StyleSheet.create({
   infoTitle: { fontSize: 14, fontWeight: '700', color: '#101828' },
   infoText: { fontSize: 12.5, color: '#344054', lineHeight: 19 },
   bold: { fontWeight: '700', color: '#101828' },
+  mono: {
+    fontFamily: 'Courier',
+    fontSize: 11.5,
+    color: '#0B4A6F',
+    backgroundColor: '#F2F4F7',
+  },
 });
