@@ -5,12 +5,12 @@ import {
   Pressable,
   SafeAreaView,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { StatusBar } from 'expo-status-bar';
 import { createNerRunner, isNitroAvailable } from '@datacomvn/tiny-aero-ner';
 import { processString as legacyProcessString } from '../../../../baseline/legacy-runner.ts';
 import { parsePassengers as parsePassengersHybrid } from '../../../../src/hybrid.ts';
@@ -116,7 +116,7 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar style="dark" />
+      <StatusBar barStyle="dark-content" />
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}

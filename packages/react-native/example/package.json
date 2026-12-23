@@ -1,32 +1,38 @@
 {
   "name": "@datacomvn/tiny-aero-ner-example",
-  "version": "1.0.0",
-  "main": "index.js",
-  "dependencies": {
-    "@expo/metro-runtime": "~59.0.3",
-    "expo": "~59.0.3",
-    "expo-status-bar": "~59.0.0",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
-    "react-native": "0.89.1",
-    "react-native-nitro-modules": "^0.37.2",
-    "react-native-web": "0.22.0"
-  },
-  "scripts": {
-    "start": "expo start --dev-client",
-    "prebuild": "expo prebuild",
-    "pod": "cd ios && pod install && cd ..",
-    "pod-update": "cd ios && pod install --repo-update && cd ..",
-    "android": "expo run:android",
-    "ios": "expo run:ios",
-    "web": "expo start --web",
-    "build:ios": "xcodebuild ONLY_ACTIVE_ARCH=YES -workspace ios/DatacomvnTinyAeroNerExample.xcworkspace -UseNewBuildSystem=YES -scheme DatacomvnTinyAeroNerExample -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build -quiet",
-    "build:android": "cd android && ./gradlew assembleDebug -DtestBuildType=debug -Dorg.gradle.jvmargs=-Xmx4g",
-    "build:web": "expo export --platform web"
-  },
+  "version": "0.0.1",
   "private": true,
+  "scripts": {
+    "bundle-install": "bundle install",
+    "android": "react-native run-android",
+    "ios": "react-native run-ios",
+    "ios:clear-prebuild-caches": "rm -rf $HOME/Library/Caches/ReactNative",
+    "pod": "cd ios && bundle exec pod install && cd ..",
+    "pod-update": "cd ios && bundle exec pod install --repo-update && cd ..",
+    "start": "react-native start",
+    "build:android": "react-native build-android --extra-params \"--no-daemon --console=plain -PreactNativeArchitectures=arm64-v8a\"",
+    "build:ios": "react-native build-ios --mode Debug"
+  },
+  "dependencies": {
+    "react": "19.3.0",
+    "react-native": "0.89.1",
+    "react-native-nitro-modules": "^0.37.2"
+  },
   "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@babel/preset-env": "^7.25.3",
+    "@babel/runtime": "^7.25.0",
+    "@react-native-community/cli": "21.1.2",
+    "@react-native/babel-preset": "0.89.1",
+    "@react-native/community-cli-plugin": "0.89.1",
+    "@react-native/jest-preset": "0.89.1",
+    "@react-native/metro-config": "0.89.1",
+    "@react-native/typescript-config": "0.89.1",
+    "@types/react": "^19.2.0",
     "react-native-builder-bob": "^0.44.2",
     "react-native-monorepo-config": "^0.4.0"
+  },
+  "engines": {
+    "node": ">= 22.11.0"
   }
 }

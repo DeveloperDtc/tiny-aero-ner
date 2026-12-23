@@ -71,5 +71,5 @@ npm run typecheck                                        # Kiểm tra TypeScript
 TZ=UTC npm test && TZ=America/New_York npm test          # Chạy 45 unit/regression/parity tests trên 2 múi giờ
 npm run eval -- --set data/realistic/test_neon.jsonl --compare --slices  # Đánh giá benchmark chuẩn
 npm run bench && npm run check:hermes                    # Đo độ trễ & kiểm tra biên dịch Hermes
-cd packages/react-native && yarn example start             # Mở app mẫu Expo + Nitro Module (hoặc yarn example web)
+cd packages/react-native && yarn example pod && yarn example ios  # App mẫu bare RN + Nitro Module (hoặc yarn example android)
 ```
