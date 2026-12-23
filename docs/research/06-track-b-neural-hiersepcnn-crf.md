@@ -248,3 +248,19 @@ Nhằm phản ánh đúng hành vi thực tế của đại lý (copy 3–7 bong
 - **Tổng khách ảo `Ph` trên cả `980` tin (`1,762` khách):** `v0.5 hybrid`: **`412`** (`2` tráo khách) → Iter 3: **`391`** → **Iter 5: `118` (-71%!)**, riêng **`multi_msg_paste` đạt `Ph = 0` (`Count = 98.33%`)** và **`test_neon` đạt `Ph = 2` (`Count = 95.00%`, `DEM = 95.95%`, `FAR = 2.82%`)**!
 - **Thắng có ý nghĩa thống kê (`CI_lo > 0`) trên bộ mù siêu khó:** `multi_msg_paste` **`+20.73 pp`** (`[+14.25, +27.81]`), `neon_hard_cases` **`+18.86 pp`** (`[+6.21, +31.76]`, `FAR -15.05 pp`!).
 - **`hyb+guard` (Rule v0.5 × Neural Iter 5):** giảm `FAR` xuống **`0.45%` (`4/880`)** trên `test_neon`, **`0.30%` (`5/1,651`)** trên `sealed_v1`, **`1.26%` (`19/1,506`)** trên `multi_msg_paste`, **`4.13%` (`25/606`)** trên `neon_hard_cases`!
+
+---
+
+## 8. Triển khai Native C++20 Nitro Module (`@datacomvn/tiny-aero-ner`)
+
+Đã hoàn tất port kernel `HierSepCNN_CRF` (`models/hiersepcnn-v1/model.pnr2`, `135,924 B` INT8) sang **C++20 thuần (0 thư viện ngoài)** tại [Pnr2Engine.cpp](../../packages/react-native/cpp/Pnr2Engine.cpp) & [HybridTinyAeroNer.cpp](../../packages/react-native/cpp/HybridTinyAeroNer.cpp):
+
+- **3-head parity (`clang++ -std=c++20 -O3 -Wall -Wextra -Werror`, test [pnr2_parity_test.cpp](../../packages/react-native/cpp/tests/pnr2_parity_test.cpp)):**
+  - Head 1 (BIO + marginals): **`100.000%` (`2,753 / 2,753`)**, max drift **`1.220e-04`**.
+  - Head 2 (Title attrs): **`100.000%` (`114 / 114`)**, max drift **`1.591e-06`**.
+  - Head 3 (Biaffine links): **`100.000%` (`282 / 282`)**, max drift **`6.902e-07`**.
+- **Độ trễ Native C++20 `-O3` (arm64, 60 rows × 20 passes = 1,200 runs):**
+  - Pure compute (`inferTokens`): **`p50 = 0.598 ms`**, **`p95 = 1.105 ms`**, **`p99 = 1.310 ms`** (**nhanh gấp `13.9×`** Node V8 JIT!).
+  - Full JSON round-trip (`inferJson`): **`p50 = 0.628 ms`**, **`p95 = 1.142 ms`**, **`p99 = 1.377 ms`** (**nhanh gấp `13.2×`** Node V8 JIT!).
+- **An toàn bộ nhớ & biên dịch:** **ASan + UBSan (`-fsanitize=address,undefined`) 0 lỗi / 0 leak**; kiểm chứng `-fsyntax-only -Wall -Wextra -Werror` với header thật của `react-native-nitro-modules` & JSI; `yarn typecheck && yarn lint && yarn prepare` **0 lỗi, 0 warnings**.
+- **`packages/react-native/example/`:** đã nối trực tiếp `nitroRunner.loadModel(...)` + `nitroRunner.inferJson(...)` qua `parsePassengersNeuralWithPredictor` trong `src/neural/decode.ts` (giữ `PureTS` fallback khi chưa link native).

@@ -28,11 +28,73 @@ export type PassengerFieldStatus = 'accepted' | 'review' | 'missing';
 export interface EngineInfo {
   readonly engine: EngineKind;
   readonly version: string;
+  readonly kernelVersion?: string;
   readonly modelFormat: 'PNR2';
+  readonly format?: 'PNR2';
   readonly modelLoaded: boolean;
   readonly rawBytes: number;
+  readonly params?: number;
   readonly kernelStatus: KernelStatus;
+  readonly lastInferenceMs?: number;
 }
+
+/**
+ * Serialized token item accepted by native `inferJson({"tokens":[...]})`.
+ */
+export interface NativeTokenInput {
+  readonly clean: string;
+  readonly kind:
+    'word' | 'digits' | 'alnum' | 'punct' | 'tab' | 'nl' | 'blank_nl';
+  readonly casing: 'none' | 'lower' | 'upper' | 'title' | 'mixed';
+  readonly lineIdx: number;
+  readonly tabColIdx: number;
+  readonly spaceBefore: boolean;
+  readonly spaceAfter: boolean;
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface NativeNeuralSpan {
+  readonly label:
+    'NAME' | 'CONTACT_NAME' | 'TITLE' | 'DOB' | 'DOC' | 'DATE_OTHER';
+  readonly tStart: number;
+  readonly tEnd: number;
+  readonly confidence: number;
+}
+
+export interface NativeTitleAttrPrediction {
+  readonly gender: 0 | 1 | 2;
+  readonly genderConf: number;
+  readonly type: 0 | 1 | 2 | 3;
+  readonly typeConf: number;
+}
+
+export interface NativeLinkPrediction {
+  readonly attrSpan: NativeNeuralSpan;
+  readonly attrKind: 0 | 1 | 2;
+  readonly targetNameIdx: number;
+  readonly conf: number;
+  readonly probs: readonly number[];
+}
+
+/**
+ * Native 3-head `HierSepCNN_CRF` prediction JSON returned by C++ `inferJson()`.
+ */
+export interface NativeNeuralPrediction {
+  readonly bioIds: readonly number[];
+  readonly bioLabels: readonly string[];
+  readonly marginals: readonly number[];
+  readonly spans: readonly NativeNeuralSpan[];
+  readonly titleAttrs: readonly NativeTitleAttrPrediction[];
+  readonly links: readonly NativeLinkPrediction[];
+  readonly inferenceMs: number;
+}
+
+export interface NativeInferError {
+  readonly error: string;
+}
+
+export type NativeInferResult = NativeNeuralPrediction | NativeInferError;
 
 /**
  * Input payload passed to `infer()` / serialized into `inferJson()`.

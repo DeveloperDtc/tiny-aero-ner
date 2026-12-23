@@ -11,9 +11,18 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { createNerRunner, isNitroAvailable } from '@datacomvn/tiny-aero-ner';
+import {
+  createNerRunner,
+  isNitroAvailable,
+  type NativeInferResult,
+  type NativeNeuralPrediction,
+  type NativeTokenInput,
+} from '@datacomvn/tiny-aero-ner';
 import { processString as legacyProcessString } from '../../../../baseline/legacy-runner.ts';
 import { parsePassengers as parsePassengersHybrid } from '../../../../src/hybrid.ts';
+import type { NeuralPrediction } from '../../../../src/neural/model.ts';
+import type { NeuralBioLabel } from '../../../../src/neural/types.ts';
+import type { Token } from '../../../../src/tokenize.ts';
 import type { ParseResult } from '../../../../src/types.ts';
 import { AiInfoTab } from './demo/components/AiInfoTab.tsx';
 import { CompareView } from './demo/components/CompareView.tsx';
@@ -31,28 +40,152 @@ import {
 
 type MainTab = 'demo' | 'info';
 type EngineMode = 'compare' | 'neural' | 'hybrid' | 'legacy';
+type NeuralBackend = 'Nitro C++' | 'PureTS';
 
 const nitroRunner = createNerRunner();
 const nitroInfo = nitroRunner.getEngineInfo();
-const nitroLinked = isNitroAvailable();
+const nitroLinked = isNitroAvailable() && nitroInfo.kernelStatus === 'ready';
 
 // Lazy-load the 133 KB INT8 neural runtime ONLY when the user selects `neural` or `compare`.
 let lazyNeuralMod: typeof import('../../../../src/neural/decode.ts') | null =
   null;
-function runNeuralLazy(text: string): { res: ParseResult; rawBytes: number } {
+let lazyOpsMod: typeof import('../../../../src/neural/ops.ts') | null = null;
+let lazyWeightsMod:
+  typeof import('../../../../src/neural/weights.generated.ts') | null = null;
+let nitroLoadAttempted = false;
+let nitroModelReady = false;
+
+function ensureNitroModelLoaded(): boolean {
+  if (!nitroLinked) return false;
+  if (nitroModelReady || nitroRunner.isModelLoaded()) {
+    nitroModelReady = true;
+    return true;
+  }
+  if (nitroLoadAttempted) return false;
+  nitroLoadAttempted = true;
+  try {
+    if (!lazyOpsMod) {
+      lazyOpsMod =
+        require('../../../../src/neural/ops.ts') as typeof import('../../../../src/neural/ops.ts');
+    }
+    if (!lazyWeightsMod) {
+      lazyWeightsMod =
+        require('../../../../src/neural/weights.generated.ts') as typeof import('../../../../src/neural/weights.generated.ts');
+    }
+    const bytes = lazyOpsMod.base64ToUint8Array(
+      lazyWeightsMod.NEURAL_WEIGHTS_BASE64
+    );
+    const ab = bytes.buffer.slice(
+      bytes.byteOffset,
+      bytes.byteOffset + bytes.byteLength
+    ) as ArrayBuffer;
+    nitroModelReady = nitroRunner.loadModel(ab);
+  } catch {
+    nitroModelReady = false;
+  }
+  return nitroModelReady;
+}
+
+function toNativeTokens(tokens: readonly Token[]): NativeTokenInput[] {
+  return tokens.map((t) => ({
+    clean: t.clean,
+    kind: t.kind,
+    casing: t.casing,
+    lineIdx: t.lineIdx,
+    tabColIdx: t.tabColIdx,
+    spaceBefore: t.spaceBefore,
+    spaceAfter: t.spaceAfter,
+    start: t.start,
+    end: t.end,
+  }));
+}
+
+function fromNativePrediction(raw: NativeNeuralPrediction): NeuralPrediction {
+  return {
+    bioIds: [...raw.bioIds],
+    bioLabels: raw.bioLabels as NeuralBioLabel[],
+    marginals: [...raw.marginals],
+    spans: raw.spans.map((s) => ({
+      label: s.label,
+      tStart: s.tStart,
+      tEnd: s.tEnd,
+      confidence: s.confidence,
+    })),
+    titleAttrs: raw.titleAttrs.map((a) => ({
+      gender: a.gender,
+      genderConf: a.genderConf,
+      type: a.type,
+      typeConf: a.typeConf,
+    })),
+    links: raw.links.map((lk) => ({
+      attrSpan: {
+        label: lk.attrSpan.label,
+        tStart: lk.attrSpan.tStart,
+        tEnd: lk.attrSpan.tEnd,
+        confidence: lk.attrSpan.confidence,
+      },
+      attrKind: lk.attrKind,
+      targetNameIdx: lk.targetNameIdx,
+      conf: lk.conf,
+      probs: new Float32Array(lk.probs),
+    })),
+  };
+}
+
+function runNeuralLazy(text: string): {
+  res: ParseResult;
+  rawBytes: number;
+  backend: NeuralBackend;
+  nativeMs?: number;
+} {
   if (!lazyNeuralMod) {
     lazyNeuralMod =
       require('../../../../src/neural/decode.ts') as typeof import('../../../../src/neural/decode.ts');
   }
-  const meta = (
-    require('../../../../src/neural/weights.generated.ts') as typeof import('../../../../src/neural/weights.generated.ts')
-  ).NEURAL_MODEL_META;
+  if (!lazyWeightsMod) {
+    lazyWeightsMod =
+      require('../../../../src/neural/weights.generated.ts') as typeof import('../../../../src/neural/weights.generated.ts');
+  }
+  const rawBytes = lazyWeightsMod.NEURAL_MODEL_META.rawBytes;
+
+  if (ensureNitroModelLoaded()) {
+    try {
+      let totalNativeMs = 0;
+      const res = lazyNeuralMod.parsePassengersNeuralWithPredictor(
+        text,
+        (tokens) => {
+          const payload = JSON.stringify({ tokens: toNativeTokens(tokens) });
+          const rawJson = nitroRunner.inferJson(payload);
+          const parsed = JSON.parse(rawJson) as NativeInferResult;
+          if ('error' in parsed) {
+            throw new Error(parsed.error);
+          }
+          totalNativeMs += parsed.inferenceMs;
+          return fromNativePrediction(parsed);
+        },
+        {
+          flightDate: DEFAULT_FLIGHT_DATE,
+          today: DEFAULT_TODAY,
+        }
+      );
+      return {
+        res,
+        rawBytes,
+        backend: 'Nitro C++',
+        nativeMs: totalNativeMs,
+      };
+    } catch {
+      // Fall back cleanly to PureTS if Nitro fails at runtime
+    }
+  }
+
   return {
     res: lazyNeuralMod.parsePassengersNeural(text, {
       flightDate: DEFAULT_FLIGHT_DATE,
       today: DEFAULT_TODAY,
     }),
-    rawBytes: meta.rawBytes,
+    rawBytes,
+    backend: 'PureTS',
   };
 }
 
@@ -108,8 +241,14 @@ export default function App() {
   const activeNeural = useMemo(() => {
     if (mode !== 'neural' && mode !== 'compare') return null;
     const t2 = nowMs();
-    const { res, rawBytes } = runNeuralLazy(debouncedText);
-    return { res, ms: Math.max(0.01, nowMs() - t2), rawBytes };
+    const { res, rawBytes, backend, nativeMs } = runNeuralLazy(debouncedText);
+    return {
+      res,
+      ms: Math.max(0.01, nowMs() - t2),
+      rawBytes,
+      backend,
+      nativeMs,
+    };
   }, [debouncedText, mode]);
 
   const activeV2 = mode === 'hybrid' ? activeHybrid : activeNeural;
@@ -126,8 +265,8 @@ export default function App() {
           <View style={styles.flex}>
             <Text style={styles.appTitle}>Tiny Aero NER</Text>
             <Text style={styles.appSubtitle}>
-              Offline · Neural ~133 KB INT8 · Nitro:{' '}
-              {nitroLinked ? `${nitroInfo.kernelStatus}` : 'PureTS fallback'}
+              Offline · Neural ~133 KB INT8 · Engine:{' '}
+              {nitroLinked ? 'Nitro C++ (ready)' : 'PureTS fallback'}
             </Text>
           </View>
           <View style={styles.topTabs}>
@@ -345,7 +484,10 @@ export default function App() {
                     </Text>
                     <Text style={styles.latencyBadge}>
                       {activeV2.ms.toFixed(2)} ms (
-                      {mode === 'neural' ? 'HierSepCNN' : 'Rule v0.5'})
+                      {mode === 'neural' && activeNeural
+                        ? activeNeural.backend
+                        : 'Rule v0.5'}
+                      )
                     </Text>
                   </View>
 

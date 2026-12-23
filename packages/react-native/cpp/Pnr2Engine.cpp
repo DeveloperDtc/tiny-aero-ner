@@ -1,0 +1,1905 @@
+#include "Pnr2Engine.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <unordered_map>
+#include <utility>
+
+namespace margelo::nitro::datacomvn_tinyaeroner {
+
+namespace {
+
+// ============================================================================
+// Constants & Labels
+// ============================================================================
+
+constexpr const char* BIO_LABEL_NAMES[Pnr2Engine::NUM_BIO_LABELS] = {
+    "O",
+    "B-NAME",
+    "I-NAME",
+    "B-CONTACT_NAME",
+    "I-CONTACT_NAME",
+    "B-TITLE",
+    "I-TITLE",
+    "B-DOB",
+    "I-DOB",
+    "B-DOC",
+    "I-DOC",
+    "B-DATE_OTHER",
+    "I-DATE_OTHER",
+};
+
+constexpr const char* SPAN_LABEL_NAMES[6] = {
+    "NAME",
+    "CONTACT_NAME",
+    "TITLE",
+    "DOB",
+    "DOC",
+    "DATE_OTHER",
+};
+
+constexpr int BLOCK_DILATIONS[Pnr2Engine::NUM_BLOCKS] = {1, 2, 4, 1, 2, 4};
+
+constexpr uint16_t packCharFactor(uint8_t base,
+                                  uint8_t caze,
+                                  uint8_t mod,
+                                  uint8_t tone,
+                                  uint8_t script) noexcept {
+  return static_cast<uint16_t>(
+      static_cast<uint16_t>(base) |
+      (static_cast<uint16_t>(caze) << 6U) |
+      (static_cast<uint16_t>(mod) << 8U) |
+      (static_cast<uint16_t>(tone) << 11U) |
+      (static_cast<uint16_t>(script) << 14U));
+}
+
+constexpr uint16_t UNKNOWN_PACKED = packCharFactor(47, 0, 0, 0, 0);
+
+struct CharFactorTables {
+  std::array<uint16_t, 0x0200> low{};   // U+0000 .. U+01FF
+  std::array<uint16_t, 0x0060> vnExt{}; // U+1EA0 .. U+1EFF
+  uint16_t rightSingleQuote = packCharFactor(39, 0, 0, 0, 0);
+
+  CharFactorTables() {
+    low.fill(UNKNOWN_PACKED);
+    vnExt.fill(UNKNOWN_PACKED);
+
+    auto reg = [this](uint32_t cp,
+                      uint8_t base,
+                      uint8_t caze,
+                      uint8_t mod,
+                      uint8_t tone,
+                      uint8_t script) {
+      const uint16_t val = packCharFactor(base, caze, mod, tone, script);
+      if (cp < 0x0200U) {
+        low[cp] = val;
+      } else if (cp >= 0x1EA0U && cp < 0x1F00U) {
+        vnExt[cp - 0x1EA0U] = val;
+      }
+    };
+
+    // ASCII a-z / A-Z
+    for (uint8_t i = 0; i < 26; ++i) {
+      reg(static_cast<uint32_t>('a' + i), static_cast<uint8_t>(1 + i), 1, 0, 0, 0);
+      reg(static_cast<uint32_t>('A' + i), static_cast<uint8_t>(1 + i), 2, 0, 0, 0);
+    }
+    // Digits 0-9
+    for (uint8_t i = 0; i < 10; ++i) {
+      reg(static_cast<uint32_t>('0' + i), static_cast<uint8_t>(27 + i), 0, 0, 0, 0);
+    }
+    // Key structural punctuation & whitespace
+    reg('/', 37, 0, 0, 0, 0);
+    reg('-', 38, 0, 0, 0, 0);
+    reg('\'', 39, 0, 0, 0, 0);
+    reg(':', 40, 0, 0, 0, 0);
+    reg(',', 41, 0, 0, 0, 0);
+    reg('.', 42, 0, 0, 0, 0);
+    reg('|', 43, 0, 0, 0, 0);
+    reg('\t', 44, 0, 0, 0, 0);
+    reg('\n', 45, 0, 0, 0, 0);
+    reg('(', 46, 0, 0, 0, 0);
+    reg(')', 46, 0, 0, 0, 0);
+    reg('@', 47, 0, 0, 0, 0);
+
+    // Complete Vietnamese precomposed Latin table (mirrors `src/neural/char-factors.ts`)
+    struct VnEntry {
+      uint32_t lo;
+      uint32_t hi;
+      uint8_t base;
+      uint8_t mod;
+      uint8_t tone;
+    };
+    static constexpr VnEntry VN_ENTRIES[] = {
+        {0x00E0, 0x00C0, 1, 0, 1},  {0x00E1, 0x00C1, 1, 0, 2},
+        {0x1EA3, 0x1EA2, 1, 0, 3},  {0x00E3, 0x00C3, 1, 0, 4},
+        {0x1EA1, 0x1EA0, 1, 0, 5},  {0x0103, 0x0102, 1, 1, 0},
+        {0x1EB1, 0x1EB0, 1, 1, 1},  {0x1EAF, 0x1EAE, 1, 1, 2},
+        {0x1EB3, 0x1EB2, 1, 1, 3},  {0x1EB5, 0x1EB4, 1, 1, 4},
+        {0x1EB7, 0x1EB6, 1, 1, 5},  {0x00E2, 0x00C2, 1, 2, 0},
+        {0x1EA7, 0x1EA6, 1, 2, 1},  {0x1EA5, 0x1EA4, 1, 2, 2},
+        {0x1EA9, 0x1EA8, 1, 2, 3},  {0x1EAB, 0x1EAA, 1, 2, 4},
+        {0x1EAD, 0x1EAC, 1, 2, 5},  {0x00E8, 0x00C8, 5, 0, 1},
+        {0x00E9, 0x00C9, 5, 0, 2},  {0x1EBB, 0x1EBA, 5, 0, 3},
+        {0x1EBD, 0x1EBC, 5, 0, 4},  {0x1EB9, 0x1EB8, 5, 0, 5},
+        {0x00EA, 0x00CA, 5, 2, 0},  {0x1EC1, 0x1EC0, 5, 2, 1},
+        {0x1EBF, 0x1EBE, 5, 2, 2},  {0x1EC3, 0x1EC2, 5, 2, 3},
+        {0x1EC5, 0x1EC4, 5, 2, 4},  {0x1EC7, 0x1EC6, 5, 2, 5},
+        {0x00EC, 0x00CC, 9, 0, 1},  {0x00ED, 0x00CD, 9, 0, 2},
+        {0x1EC9, 0x1EC8, 9, 0, 3},  {0x0129, 0x0128, 9, 0, 4},
+        {0x1ECB, 0x1ECA, 9, 0, 5},  {0x00F2, 0x00D2, 15, 0, 1},
+        {0x00F3, 0x00D3, 15, 0, 2}, {0x1ECF, 0x1ECE, 15, 0, 3},
+        {0x00F5, 0x00D5, 15, 0, 4}, {0x1ECD, 0x1ECC, 15, 0, 5},
+        {0x00F4, 0x00D4, 15, 2, 0}, {0x1ED3, 0x1ED2, 15, 2, 1},
+        {0x1ED1, 0x1ED0, 15, 2, 2}, {0x1ED5, 0x1ED4, 15, 2, 3},
+        {0x1ED7, 0x1ED6, 15, 2, 4}, {0x1ED9, 0x1ED8, 15, 2, 5},
+        {0x01A1, 0x01A0, 15, 3, 0}, {0x1EDD, 0x1EDC, 15, 3, 1},
+        {0x1EDB, 0x1EDA, 15, 3, 2}, {0x1EDF, 0x1EDE, 15, 3, 3},
+        {0x1EE1, 0x1EE0, 15, 3, 4}, {0x1EE3, 0x1EE2, 15, 3, 5},
+        {0x00F9, 0x00D9, 21, 0, 1}, {0x00FA, 0x00DA, 21, 0, 2},
+        {0x1EE7, 0x1EE6, 21, 0, 3}, {0x0169, 0x0168, 21, 0, 4},
+        {0x1EE5, 0x1EE4, 21, 0, 5}, {0x01B0, 0x01AF, 21, 3, 0},
+        {0x1EEB, 0x1EEA, 21, 3, 1}, {0x1EE9, 0x1EE8, 21, 3, 2},
+        {0x1EED, 0x1EEC, 21, 3, 3}, {0x1EEF, 0x1EEE, 21, 3, 4},
+        {0x1EF1, 0x1EF0, 21, 3, 5}, {0x1EF3, 0x1EF2, 25, 0, 1},
+        {0x00FD, 0x00DD, 25, 0, 2}, {0x1EF7, 0x1EF6, 25, 0, 3},
+        {0x1EF9, 0x1EF8, 25, 0, 4}, {0x1EF5, 0x1EF4, 25, 0, 5},
+    };
+    for (const auto& e : VN_ENTRIES) {
+      reg(e.lo, e.base, 1, e.mod, e.tone, 1);
+      reg(e.hi, e.base, 2, e.mod, e.tone, 1);
+    }
+
+    // Vietnamese đ / Đ
+    reg(0x0111, 4, 1, 4, 0, 1);
+    reg(0x0110, 4, 2, 4, 0, 1);
+
+    // European Latin extensions (script=2)
+    struct ExtEntry {
+      uint32_t lo;
+      uint32_t hi;
+      uint8_t base;
+    };
+    static constexpr ExtEntry EXT_ENTRIES[] = {
+        {0x00E4, 0x00C4, 1},  {0x00EB, 0x00CB, 5},  {0x00EF, 0x00CF, 9},
+        {0x00F6, 0x00D6, 15}, {0x00FC, 0x00DC, 21}, {0x00E5, 0x00C5, 1},
+        {0x00E6, 0x00C6, 1},  {0x00E7, 0x00C7, 3},  {0x00F1, 0x00D1, 14},
+        {0x00F8, 0x00D8, 15}, {0x0142, 0x0141, 12}, {0x00DF, 0x0000, 19},
+        {0x0161, 0x0160, 19}, {0x017E, 0x017D, 26}, {0x010D, 0x010C, 3},
+    };
+    for (const auto& e : EXT_ENTRIES) {
+      reg(e.lo, e.base, 1, 0, 0, 2);
+      if (e.hi != 0) {
+        reg(e.hi, e.base, 2, 0, 0, 2);
+      }
+    }
+  }
+
+  uint16_t lookup(uint32_t cp) const noexcept {
+    if (cp < 0x0200U) return low[cp];
+    if (cp >= 0x1EA0U && cp < 0x1F00U) return vnExt[cp - 0x1EA0U];
+    if (cp == 0x2019U) return rightSingleQuote;
+    return UNKNOWN_PACKED;
+  }
+};
+
+const CharFactorTables& getCharTables() noexcept {
+  static const CharFactorTables tables;
+  return tables;
+}
+
+// ============================================================================
+// UTF-8 <-> Unicode Code Points
+// ============================================================================
+
+void appendUtf8CodePoint(std::string& out, uint32_t cp) {
+  if (cp <= 0x7FU) {
+    out.push_back(static_cast<char>(cp));
+  } else if (cp <= 0x7FFU) {
+    out.push_back(static_cast<char>(0xC0U | (cp >> 6U)));
+    out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+  } else if (cp <= 0xFFFFU) {
+    out.push_back(static_cast<char>(0xE0U | (cp >> 12U)));
+    out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+    out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+  } else if (cp <= 0x10FFFFU) {
+    out.push_back(static_cast<char>(0xF0U | (cp >> 18U)));
+    out.push_back(static_cast<char>(0x80U | ((cp >> 12U) & 0x3FU)));
+    out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+    out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+  } else {
+    // Replacement character U+FFFD
+    out.append("\xEF\xBF\xBD", 3);
+  }
+}
+
+size_t decodeUtf8CodePoints(const std::string& s, std::vector<uint32_t>& out) {
+  out.clear();
+  const auto* p = reinterpret_cast<const uint8_t*>(s.data());
+  const size_t n = s.size();
+  size_t i = 0;
+  while (i < n) {
+    const uint8_t b0 = p[i];
+    if (b0 < 0x80U) {
+      out.push_back(b0);
+      i += 1;
+    } else if ((b0 & 0xE0U) == 0xC0U && i + 1 < n && (p[i + 1] & 0xC0U) == 0x80U) {
+      const uint32_t cp =
+          (static_cast<uint32_t>(b0 & 0x1FU) << 6U) | static_cast<uint32_t>(p[i + 1] & 0x3FU);
+      out.push_back(cp >= 0x80U ? cp : 0xFFFDU);
+      i += 2;
+    } else if ((b0 & 0xF0U) == 0xE0U && i + 2 < n && (p[i + 1] & 0xC0U) == 0x80U &&
+               (p[i + 2] & 0xC0U) == 0x80U) {
+      const uint32_t cp = (static_cast<uint32_t>(b0 & 0x0FU) << 12U) |
+                          (static_cast<uint32_t>(p[i + 1] & 0x3FU) << 6U) |
+                          static_cast<uint32_t>(p[i + 2] & 0x3FU);
+      out.push_back(cp >= 0x800U ? cp : 0xFFFDU);
+      i += 3;
+    } else if ((b0 & 0xF8U) == 0xF0U && i + 3 < n && (p[i + 1] & 0xC0U) == 0x80U &&
+               (p[i + 2] & 0xC0U) == 0x80U && (p[i + 3] & 0xC0U) == 0x80U) {
+      const uint32_t cp = (static_cast<uint32_t>(b0 & 0x07U) << 18U) |
+                          (static_cast<uint32_t>(p[i + 1] & 0x3FU) << 12U) |
+                          (static_cast<uint32_t>(p[i + 2] & 0x3FU) << 6U) |
+                          static_cast<uint32_t>(p[i + 3] & 0x3FU);
+      out.push_back((cp >= 0x10000U && cp <= 0x10FFFFU) ? cp : 0xFFFDU);
+      i += 4;
+    } else {
+      out.push_back(0xFFFDU);
+      i += 1;
+    }
+  }
+  return out.size();
+}
+
+// ============================================================================
+// Minimal, Safe, Bounds-Checked JSON Parser (No Exceptions, Depth-Limited)
+// ============================================================================
+
+struct JsonValue {
+  enum class Type : uint8_t { Null, Bool, Number, String, Array, Object };
+
+  Type type = Type::Null;
+  bool boolVal = false;
+  double numVal = 0.0;
+  int64_t intVal = 0;
+  bool isInt = false;
+  std::string strVal;
+  std::vector<JsonValue> arrVal;
+  std::vector<std::pair<std::string, JsonValue>> objVal;
+
+  const JsonValue* find(const char* key) const noexcept {
+    if (type != Type::Object) return nullptr;
+    for (const auto& kv : objVal) {
+      if (kv.first == key) return &kv.second;
+    }
+    return nullptr;
+  }
+};
+
+class JsonParser final {
+public:
+  static constexpr int MAX_DEPTH = 32;
+
+  JsonParser(const char* data, size_t len) noexcept : data_(data), len_(len), pos_(0) {}
+
+  bool parse(JsonValue& out, std::string& err) {
+    skipWs();
+    if (!parseValue(out, 0, err)) return false;
+    skipWs();
+    if (pos_ != len_) {
+      err = "Trailing data after JSON root value";
+      return false;
+    }
+    return true;
+  }
+
+private:
+  void skipWs() noexcept {
+    while (pos_ < len_) {
+      const char c = data_[pos_];
+      if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+        ++pos_;
+      } else {
+        break;
+      }
+    }
+  }
+
+  static bool parseHex4(const char* p, uint32_t& out) noexcept {
+    uint32_t v = 0;
+    for (int i = 0; i < 4; ++i) {
+      const char c = p[i];
+      uint32_t d = 0;
+      if (c >= '0' && c <= '9') {
+        d = static_cast<uint32_t>(c - '0');
+      } else if (c >= 'a' && c <= 'f') {
+        d = static_cast<uint32_t>(10 + (c - 'a'));
+      } else if (c >= 'A' && c <= 'F') {
+        d = static_cast<uint32_t>(10 + (c - 'A'));
+      } else {
+        return false;
+      }
+      v = (v << 4U) | d;
+    }
+    out = v;
+    return true;
+  }
+
+  bool parseString(std::string& out, std::string& err) {
+    if (pos_ >= len_ || data_[pos_] != '"') {
+      err = "Expected '\"'";
+      return false;
+    }
+    ++pos_;
+    out.clear();
+
+    while (pos_ < len_) {
+      const uint8_t ch = static_cast<uint8_t>(data_[pos_]);
+      if (ch == '"') {
+        ++pos_;
+        return true;
+      }
+      if (ch < 0x20U) {
+        err = "Unescaped control character in JSON string";
+        return false;
+      }
+      if (ch != '\\') {
+        out.push_back(static_cast<char>(ch));
+        ++pos_;
+        continue;
+      }
+      ++pos_;
+      if (pos_ >= len_) {
+        err = "Unterminated escape sequence in JSON string";
+        return false;
+      }
+      const char esc = data_[pos_++];
+      switch (esc) {
+        case '"':
+          out.push_back('"');
+          break;
+        case '\\':
+          out.push_back('\\');
+          break;
+        case '/':
+          out.push_back('/');
+          break;
+        case 'b':
+          out.push_back('\b');
+          break;
+        case 'f':
+          out.push_back('\f');
+          break;
+        case 'n':
+          out.push_back('\n');
+          break;
+        case 'r':
+          out.push_back('\r');
+          break;
+        case 't':
+          out.push_back('\t');
+          break;
+        case 'u': {
+          if (len_ - pos_ < 4) {
+            err = "Truncated \\uXXXX escape in JSON string";
+            return false;
+          }
+          uint32_t cp = 0;
+          if (!parseHex4(data_ + pos_, cp)) {
+            err = "Invalid hex digits in \\uXXXX escape";
+            return false;
+          }
+          pos_ += 4;
+          // Handle UTF-16 surrogate pairs
+          if (cp >= 0xD800U && cp <= 0xDBFFU) {
+            if (len_ - pos_ >= 6 && data_[pos_] == '\\' && data_[pos_ + 1] == 'u') {
+              uint32_t low = 0;
+              if (parseHex4(data_ + pos_ + 2, low) && low >= 0xDC00U && low <= 0xDFFFU) {
+                pos_ += 6;
+                cp = 0x10000U + ((cp - 0xD800U) << 10U) + (low - 0xDC00U);
+              } else {
+                cp = 0xFFFDU;
+              }
+            } else {
+              cp = 0xFFFDU;
+            }
+          } else if (cp >= 0xDC00U && cp <= 0xDFFFU) {
+            cp = 0xFFFDU;
+          }
+          appendUtf8CodePoint(out, cp);
+          break;
+        }
+        default:
+          err = "Invalid escape sequence in JSON string";
+          return false;
+      }
+    }
+    err = "Unterminated JSON string";
+    return false;
+  }
+
+  bool parseNumber(JsonValue& out, std::string& err) {
+    const size_t start = pos_;
+    if (pos_ < len_ && data_[pos_] == '-') ++pos_;
+    if (pos_ >= len_) {
+      err = "Unexpected end in JSON number";
+      return false;
+    }
+    if (data_[pos_] == '0') {
+      ++pos_;
+    } else if (data_[pos_] >= '1' && data_[pos_] <= '9') {
+      while (pos_ < len_ && data_[pos_] >= '0' && data_[pos_] <= '9') ++pos_;
+    } else {
+      err = "Invalid JSON number";
+      return false;
+    }
+
+    bool isFloat = false;
+    if (pos_ < len_ && data_[pos_] == '.') {
+      isFloat = true;
+      ++pos_;
+      if (pos_ >= len_ || data_[pos_] < '0' || data_[pos_] > '9') {
+        err = "Invalid fraction in JSON number";
+        return false;
+      }
+      while (pos_ < len_ && data_[pos_] >= '0' && data_[pos_] <= '9') ++pos_;
+    }
+    if (pos_ < len_ && (data_[pos_] == 'e' || data_[pos_] == 'E')) {
+      isFloat = true;
+      ++pos_;
+      if (pos_ < len_ && (data_[pos_] == '+' || data_[pos_] == '-')) ++pos_;
+      if (pos_ >= len_ || data_[pos_] < '0' || data_[pos_] > '9') {
+        err = "Invalid exponent in JSON number";
+        return false;
+      }
+      while (pos_ < len_ && data_[pos_] >= '0' && data_[pos_] <= '9') ++pos_;
+    }
+
+    const size_t tokLen = pos_ - start;
+    if (tokLen == 0 || tokLen > 64) {
+      err = "JSON number out of range";
+      return false;
+    }
+    char buf[65];
+    std::memcpy(buf, data_ + start, tokLen);
+    buf[tokLen] = '\0';
+
+    out.type = JsonValue::Type::Number;
+    if (!isFloat) {
+      errno = 0;
+      char* endPtr = nullptr;
+      const long long v = std::strtoll(buf, &endPtr, 10);
+      if (errno == 0 && endPtr == buf + tokLen) {
+        out.isInt = true;
+        out.intVal = static_cast<int64_t>(v);
+        out.numVal = static_cast<double>(v);
+        return true;
+      }
+    }
+    errno = 0;
+    char* endPtr = nullptr;
+    const double d = std::strtod(buf, &endPtr);
+    if (errno != 0 || endPtr != buf + tokLen || !std::isfinite(d)) {
+      err = "Failed to parse JSON number";
+      return false;
+    }
+    out.isInt = false;
+    out.numVal = d;
+    out.intVal = static_cast<int64_t>(d);
+    return true;
+  }
+
+  bool parseArray(JsonValue& out, int depth, std::string& err) {
+    ++pos_; // skip '['
+    out.type = JsonValue::Type::Array;
+    out.arrVal.clear();
+    skipWs();
+    if (pos_ < len_ && data_[pos_] == ']') {
+      ++pos_;
+      return true;
+    }
+    while (pos_ < len_) {
+      JsonValue elem;
+      if (!parseValue(elem, depth + 1, err)) return false;
+      out.arrVal.push_back(std::move(elem));
+      skipWs();
+      if (pos_ < len_ && data_[pos_] == ',') {
+        ++pos_;
+        skipWs();
+        continue;
+      }
+      if (pos_ < len_ && data_[pos_] == ']') {
+        ++pos_;
+        return true;
+      }
+      err = "Expected ',' or ']' in JSON array";
+      return false;
+    }
+    err = "Unterminated JSON array";
+    return false;
+  }
+
+  bool parseObject(JsonValue& out, int depth, std::string& err) {
+    ++pos_; // skip '{'
+    out.type = JsonValue::Type::Object;
+    out.objVal.clear();
+    skipWs();
+    if (pos_ < len_ && data_[pos_] == '}') {
+      ++pos_;
+      return true;
+    }
+    while (pos_ < len_) {
+      std::string key;
+      if (!parseString(key, err)) return false;
+      skipWs();
+      if (pos_ >= len_ || data_[pos_] != ':') {
+        err = "Expected ':' after JSON object key";
+        return false;
+      }
+      ++pos_;
+      skipWs();
+      JsonValue val;
+      if (!parseValue(val, depth + 1, err)) return false;
+      out.objVal.emplace_back(std::move(key), std::move(val));
+      skipWs();
+      if (pos_ < len_ && data_[pos_] == ',') {
+        ++pos_;
+        skipWs();
+        continue;
+      }
+      if (pos_ < len_ && data_[pos_] == '}') {
+        ++pos_;
+        return true;
+      }
+      err = "Expected ',' or '}' in JSON object";
+      return false;
+    }
+    err = "Unterminated JSON object";
+    return false;
+  }
+
+  bool parseValue(JsonValue& out, int depth, std::string& err) {
+    if (depth > MAX_DEPTH) {
+      err = "JSON nesting depth exceeded";
+      return false;
+    }
+    skipWs();
+    if (pos_ >= len_) {
+      err = "Unexpected end of JSON input";
+      return false;
+    }
+    const char c = data_[pos_];
+    if (c == '{') return parseObject(out, depth, err);
+    if (c == '[') return parseArray(out, depth, err);
+    if (c == '"') {
+      out.type = JsonValue::Type::String;
+      return parseString(out.strVal, err);
+    }
+    if (c == '-' || (c >= '0' && c <= '9')) return parseNumber(out, err);
+    if (len_ - pos_ >= 4 && std::memcmp(data_ + pos_, "true", 4) == 0) {
+      pos_ += 4;
+      out.type = JsonValue::Type::Bool;
+      out.boolVal = true;
+      return true;
+    }
+    if (len_ - pos_ >= 5 && std::memcmp(data_ + pos_, "false", 5) == 0) {
+      pos_ += 5;
+      out.type = JsonValue::Type::Bool;
+      out.boolVal = false;
+      return true;
+    }
+    if (len_ - pos_ >= 4 && std::memcmp(data_ + pos_, "null", 4) == 0) {
+      pos_ += 4;
+      out.type = JsonValue::Type::Null;
+      return true;
+    }
+    err = "Unexpected character in JSON input";
+    return false;
+  }
+
+  const char* data_;
+  size_t len_;
+  size_t pos_;
+};
+
+// ============================================================================
+// JSON Serialization Helpers
+// ============================================================================
+
+void appendJsonEscapedString(std::string& out, const std::string& s) {
+  out.push_back('"');
+  for (const unsigned char c : s) {
+    switch (c) {
+      case '"':
+        out.append("\\\"", 2);
+        break;
+      case '\\':
+        out.append("\\\\", 2);
+        break;
+      case '\b':
+        out.append("\\b", 2);
+        break;
+      case '\f':
+        out.append("\\f", 2);
+        break;
+      case '\n':
+        out.append("\\n", 2);
+        break;
+      case '\r':
+        out.append("\\r", 2);
+        break;
+      case '\t':
+        out.append("\\t", 2);
+        break;
+      default:
+        if (c < 0x20U) {
+          char hex[7];
+          std::snprintf(hex, sizeof(hex), "\\u%04x", static_cast<unsigned int>(c));
+          out.append(hex, 6);
+        } else {
+          out.push_back(static_cast<char>(c));
+        }
+        break;
+    }
+  }
+  out.push_back('"');
+}
+
+void appendJsonFloat(std::string& out, double v) {
+  if (!std::isfinite(v)) {
+    out.push_back('0');
+    return;
+  }
+  char buf[32];
+  const int n = std::snprintf(buf, sizeof(buf), "%.7g", v);
+  if (n > 0) {
+    out.append(buf, static_cast<size_t>(n));
+  } else {
+    out.push_back('0');
+  }
+}
+
+void appendJsonInt(std::string& out, int64_t v) {
+  char buf[32];
+  const int n = std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(v));
+  if (n > 0) out.append(buf, static_cast<size_t>(n));
+}
+
+void appendSpanJson(std::string& out, const Pnr2Engine::NeuralSpan& sp) {
+  out.append("{\"label\":\"");
+  out.append(SPAN_LABEL_NAMES[sp.labelId < 6 ? sp.labelId : 0]);
+  out.append("\",\"tStart\":");
+  appendJsonInt(out, sp.tStart);
+  out.append(",\"tEnd\":");
+  appendJsonInt(out, sp.tEnd);
+  out.append(",\"confidence\":");
+  appendJsonFloat(out, sp.confidence);
+  out.push_back('}');
+}
+
+// ============================================================================
+// Binary Reading Helpers
+// ============================================================================
+
+inline uint32_t readU32Le(const uint8_t* p) noexcept {
+  return static_cast<uint32_t>(p[0]) |
+         (static_cast<uint32_t>(p[1]) << 8U) |
+         (static_cast<uint32_t>(p[2]) << 16U) |
+         (static_cast<uint32_t>(p[3]) << 24U);
+}
+
+inline float readF32Le(const uint8_t* p) noexcept {
+  const uint32_t bits = readU32Le(p);
+  float f = 0.0f;
+  std::memcpy(&f, &bits, sizeof(float));
+  return f;
+}
+
+// ============================================================================
+// Math Kernels (Exact Mirror of `src/neural/ops.ts` & `src/neural/model.ts`)
+// ============================================================================
+
+inline float gelu(float x) noexcept {
+  const float z = x * 0.7071067811865475f;
+  const float sign = z < 0.0f ? -1.0f : 1.0f;
+  const float az = std::fabs(z);
+  const float t = 1.0f / (1.0f + 0.3275911f * az);
+  const float poly =
+      ((((1.061405429f * t - 1.453152027f) * t + 1.421413741f) * t - 0.284496736f) * t +
+       0.254829592f) *
+      t;
+  const float y = 1.0f - poly * std::expf(-az * az);
+  return 0.5f * x * (1.0f + sign * y);
+}
+
+inline void softmaxInplace(float* arr, size_t len) noexcept {
+  float mx = -std::numeric_limits<float>::infinity();
+  for (size_t i = 0; i < len; ++i) {
+    if (arr[i] > mx) mx = arr[i];
+  }
+  double sum = 0.0;
+  for (size_t i = 0; i < len; ++i) {
+    const double e = std::exp(static_cast<double>(arr[i] - mx));
+    arr[i] = static_cast<float>(e);
+    sum += e;
+  }
+  const float inv = sum > 0.0 ? static_cast<float>(1.0 / sum) : 0.0f;
+  for (size_t i = 0; i < len; ++i) {
+    arr[i] *= inv;
+  }
+}
+
+inline float logSumExp(const float* arr, size_t len) noexcept {
+  float mx = -std::numeric_limits<float>::infinity();
+  for (size_t i = 0; i < len; ++i) {
+    if (arr[i] > mx) mx = arr[i];
+  }
+  if (!std::isfinite(mx)) return mx;
+  double sum = 0.0;
+  for (size_t i = 0; i < len; ++i) {
+    sum += std::exp(static_cast<double>(arr[i] - mx));
+  }
+  return static_cast<float>(static_cast<double>(mx) + std::log(sum));
+}
+
+inline void layerNormRow(const float* __restrict x,
+                         const float* __restrict w,
+                         const float* __restrict b,
+                         size_t dim,
+                         float* __restrict out) noexcept {
+  float mean = 0.0f;
+  for (size_t i = 0; i < dim; ++i) mean += x[i];
+  mean /= static_cast<float>(dim);
+
+  float varSum = 0.0f;
+  for (size_t i = 0; i < dim; ++i) {
+    const float d = x[i] - mean;
+    varSum += d * d;
+  }
+  const float invStd = 1.0f / std::sqrt(varSum / static_cast<float>(dim) + 1e-5f);
+  for (size_t i = 0; i < dim; ++i) {
+    out[i] = (x[i] - mean) * invStd * w[i] + b[i];
+  }
+}
+
+template <size_t InDim, size_t OutDim>
+inline void linearRowFixed(const float* __restrict x,
+                           const float* __restrict w,
+                           const float* __restrict b,
+                           float* __restrict out) noexcept {
+  size_t o = 0;
+  for (; o + 4 <= OutDim; o += 4) {
+    const float* __restrict w0 = w + (o + 0) * InDim;
+    const float* __restrict w1 = w + (o + 1) * InDim;
+    const float* __restrict w2 = w + (o + 2) * InDim;
+    const float* __restrict w3 = w + (o + 3) * InDim;
+    float a00 = 0.0f, a01 = 0.0f, a02 = 0.0f, a03 = 0.0f;
+    float a10 = 0.0f, a11 = 0.0f, a12 = 0.0f, a13 = 0.0f;
+    float a20 = 0.0f, a21 = 0.0f, a22 = 0.0f, a23 = 0.0f;
+    float a30 = 0.0f, a31 = 0.0f, a32 = 0.0f, a33 = 0.0f;
+    size_t i = 0;
+    for (; i + 4 <= InDim; i += 4) {
+      const float x0 = x[i];
+      const float x1 = x[i + 1];
+      const float x2 = x[i + 2];
+      const float x3 = x[i + 3];
+      a00 += x0 * w0[i]; a01 += x1 * w0[i + 1]; a02 += x2 * w0[i + 2]; a03 += x3 * w0[i + 3];
+      a10 += x0 * w1[i]; a11 += x1 * w1[i + 1]; a12 += x2 * w1[i + 2]; a13 += x3 * w1[i + 3];
+      a20 += x0 * w2[i]; a21 += x1 * w2[i + 1]; a22 += x2 * w2[i + 2]; a23 += x3 * w2[i + 3];
+      a30 += x0 * w3[i]; a31 += x1 * w3[i + 1]; a32 += x2 * w3[i + 2]; a33 += x3 * w3[i + 3];
+    }
+    float r0 = b[o + 0] + ((a00 + a01) + (a02 + a03));
+    float r1 = b[o + 1] + ((a10 + a11) + (a12 + a13));
+    float r2 = b[o + 2] + ((a20 + a21) + (a22 + a23));
+    float r3 = b[o + 3] + ((a30 + a31) + (a32 + a33));
+    for (; i < InDim; ++i) {
+      const float xv = x[i];
+      r0 += xv * w0[i];
+      r1 += xv * w1[i];
+      r2 += xv * w2[i];
+      r3 += xv * w3[i];
+    }
+    out[o + 0] = r0;
+    out[o + 1] = r1;
+    out[o + 2] = r2;
+    out[o + 3] = r3;
+  }
+  for (; o < OutDim; ++o) {
+    const float* __restrict wRow = w + o * InDim;
+    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+    size_t i = 0;
+    for (; i + 4 <= InDim; i += 4) {
+      s0 += x[i] * wRow[i];
+      s1 += x[i + 1] * wRow[i + 1];
+      s2 += x[i + 2] * wRow[i + 2];
+      s3 += x[i + 3] * wRow[i + 3];
+    }
+    float acc = b[o] + ((s0 + s1) + (s2 + s3));
+    for (; i < InDim; ++i) {
+      acc += x[i] * wRow[i];
+    }
+    out[o] = acc;
+  }
+}
+
+/**
+ * Conv1d over `[len, InC]` -> `[outLen, OutC]` with pre-transposed weight `[OutC, K, InC]`
+ * so the inner loop over `InC` is contiguous and auto-vectorizes cleanly with NEON/SSE.
+ */
+template <size_t InC, size_t OutC, size_t K>
+inline void conv1dGeluTransposed(const float* __restrict x,
+                                 size_t len,
+                                 const float* __restrict wTransposed, // [OutC, K, InC]
+                                 const float* __restrict b,
+                                 float* __restrict out,
+                                 size_t outLen) noexcept {
+  constexpr int pad = static_cast<int>((K - 1) >> 1U);
+  const size_t limit = std::min(len, outLen);
+  for (size_t t = 0; t < limit; ++t) {
+    float* __restrict tOut = out + t * OutC;
+    for (size_t o = 0; o < OutC; ++o) {
+      float s0 = 0.0f;
+      float s1 = 0.0f;
+      float s2 = 0.0f;
+      float s3 = 0.0f;
+      float tail = b[o];
+      const float* __restrict woBase = wTransposed + o * K * InC;
+      for (size_t j = 0; j < K; ++j) {
+        const int srcT = static_cast<int>(t) + static_cast<int>(j) - pad;
+        if (srcT >= 0 && static_cast<size_t>(srcT) < len) {
+          const float* __restrict xRow = x + static_cast<size_t>(srcT) * InC;
+          const float* __restrict wRow = woBase + j * InC;
+          size_t c = 0;
+          for (; c + 4 <= InC; c += 4) {
+            s0 += xRow[c] * wRow[c];
+            s1 += xRow[c + 1] * wRow[c + 1];
+            s2 += xRow[c + 2] * wRow[c + 2];
+            s3 += xRow[c + 3] * wRow[c + 3];
+          }
+          for (; c < InC; ++c) {
+            tail += xRow[c] * wRow[c];
+          }
+        }
+      }
+      tOut[o] = gelu(tail + ((s0 + s1) + (s2 + s3)));
+    }
+  }
+}
+
+/**
+ * Depthwise Conv1d with dilation over `[seqT, Dim]` with pre-transposed weight `[K, Dim]`
+ * so the inner loop over `Dim=64` is a pure contiguous SIMD vector FMA.
+ */
+template <size_t Dim, size_t K>
+inline void depthwiseConv1dDilatedTransposed(const float* __restrict x,
+                                             size_t seqT,
+                                             const float* __restrict wTransposed, // [K, Dim]
+                                             const float* __restrict b,
+                                             int dilation,
+                                             float* __restrict out) noexcept {
+  const int pad = static_cast<int>((K - 1) >> 1U) * dilation;
+  for (size_t t = 0; t < seqT; ++t) {
+    float* __restrict tOut = out + t * Dim;
+    for (size_t d = 0; d < Dim; ++d) {
+      tOut[d] = b[d];
+    }
+    for (size_t j = 0; j < K; ++j) {
+      const int srcT = static_cast<int>(t) + static_cast<int>(j) * dilation - pad;
+      if (srcT >= 0 && static_cast<size_t>(srcT) < seqT) {
+        const float* __restrict xRow = x + static_cast<size_t>(srcT) * Dim;
+        const float* __restrict wRow = wTransposed + j * Dim;
+        for (size_t d = 0; d < Dim; ++d) {
+          tOut[d] += xRow[d] * wRow[d];
+        }
+      }
+    }
+  }
+}
+
+std::vector<float> transposeConv1dWeight(const std::vector<float>& w,
+                                         size_t outC,
+                                         size_t inC,
+                                         size_t k) {
+  std::vector<float> out(outC * k * inC);
+  for (size_t o = 0; o < outC; ++o) {
+    for (size_t c = 0; c < inC; ++c) {
+      for (size_t j = 0; j < k; ++j) {
+        out[(o * k + j) * inC + c] = w[(o * inC + c) * k + j];
+      }
+    }
+  }
+  return out;
+}
+
+std::vector<float> transposeDepthwiseWeight(const std::vector<float>& w,
+                                            size_t dim,
+                                            size_t k) {
+  std::vector<float> out(k * dim);
+  for (size_t d = 0; d < dim; ++d) {
+    for (size_t j = 0; j < k; ++j) {
+      out[j * dim + d] = w[d * k + j];
+    }
+  }
+  return out;
+}
+
+inline void spanRepr(const float* __restrict h,
+                     int32_t s,
+                     int32_t e,
+                     float* __restrict out) noexcept {
+  constexpr size_t D = Pnr2Engine::DIM;
+  const float* __restrict sPtr = h + static_cast<size_t>(s) * D;
+  const float* __restrict ePtr = h + static_cast<size_t>(e - 1) * D;
+  const float inv = 1.0f / static_cast<float>(std::max<int32_t>(1, e - s));
+  for (size_t d = 0; d < D; ++d) {
+    out[d] = sPtr[d];
+    out[D + d] = ePtr[d];
+    float sum = 0.0f;
+    for (int32_t t = s; t < e; ++t) {
+      sum += h[static_cast<size_t>(t) * D + d];
+    }
+    out[D * 2 + d] = sum * inv;
+  }
+}
+
+inline void computePairFeatures(int32_t attrLine,
+                                int32_t attrTokStart,
+                                int32_t attrTabCol,
+                                int32_t attrOrdinal,
+                                uint8_t attrKind,
+                                int32_t nameLine,
+                                int32_t nameTokStart,
+                                int32_t nameTabCol,
+                                int32_t nameOrdinal,
+                                bool hasBlankBetween,
+                                float* __restrict out) noexcept {
+  const int32_t dLine = attrLine - nameLine;
+  const int32_t dTok = attrTokStart - nameTokStart;
+  out[0] = (dLine == 0) ? 1.0f : 0.0f;
+  out[1] = std::max(-1.0f, std::min(1.0f, static_cast<float>(dLine) / 8.0f));
+  out[2] = std::max(-1.0f, std::min(1.0f, static_cast<float>(dTok) / 16.0f));
+  out[3] = (attrTabCol == nameTabCol) ? 1.0f : 0.0f;
+  out[4] = (attrOrdinal == nameOrdinal) ? 1.0f : 0.0f;
+  out[5] = (dTok < 0) ? 1.0f : 0.0f;
+  out[6] = (attrKind == 0) ? 1.0f : 0.0f;
+  out[7] = (attrKind == 1) ? 1.0f : 0.0f;
+  out[8] = (attrKind == 2) ? 1.0f : 0.0f;
+  out[9] = hasBlankBetween ? 1.0f : 0.0f;
+}
+
+bool parseTokenKind(const std::string& s, Pnr2Engine::TokenKind& out) noexcept {
+  if (s == "word") {
+    out = Pnr2Engine::TokenKind::Word;
+    return true;
+  }
+  if (s == "digits") {
+    out = Pnr2Engine::TokenKind::Digits;
+    return true;
+  }
+  if (s == "alnum") {
+    out = Pnr2Engine::TokenKind::Alnum;
+    return true;
+  }
+  if (s == "punct") {
+    out = Pnr2Engine::TokenKind::Punct;
+    return true;
+  }
+  if (s == "tab") {
+    out = Pnr2Engine::TokenKind::Tab;
+    return true;
+  }
+  if (s == "nl") {
+    out = Pnr2Engine::TokenKind::Nl;
+    return true;
+  }
+  if (s == "blank_nl") {
+    out = Pnr2Engine::TokenKind::BlankNl;
+    return true;
+  }
+  return false;
+}
+
+bool parseTokenCasing(const std::string& s, Pnr2Engine::TokenCasing& out) noexcept {
+  if (s == "none") {
+    out = Pnr2Engine::TokenCasing::None;
+    return true;
+  }
+  if (s == "lower") {
+    out = Pnr2Engine::TokenCasing::Lower;
+    return true;
+  }
+  if (s == "upper") {
+    out = Pnr2Engine::TokenCasing::Upper;
+    return true;
+  }
+  if (s == "title") {
+    out = Pnr2Engine::TokenCasing::Title;
+    return true;
+  }
+  if (s == "mixed") {
+    out = Pnr2Engine::TokenCasing::Mixed;
+    return true;
+  }
+  return false;
+}
+
+} // namespace
+
+// ============================================================================
+// Pnr2Engine Implementation
+// ============================================================================
+
+Pnr2Engine::Pnr2Engine() {
+  // Build BIO transition validity mask (exact mirror of `buildBioValidMask` in `src/neural/model.ts`)
+  std::memset(validMask_, 1, sizeof(validMask_));
+  for (size_t j = 1; j < NUM_BIO_LABELS; ++j) {
+    if ((j % 2U) == 0U) {
+      validMask_[0 * NUM_BIO_LABELS + j] = 0;
+      const size_t bOfJ = j - 1;
+      for (size_t i = 1; i < NUM_BIO_LABELS; ++i) {
+        if (i != bOfJ && i != j) {
+          validMask_[i * NUM_BIO_LABELS + j] = 0;
+        }
+      }
+    }
+  }
+  std::memset(startValid_, 1, sizeof(startValid_));
+  for (size_t j = 2; j < NUM_BIO_LABELS; j += 2) {
+    startValid_[j] = 0;
+  }
+}
+
+uint16_t Pnr2Engine::lookupCharFactor(uint32_t codePoint) noexcept {
+  return getCharTables().lookup(codePoint);
+}
+
+std::string Pnr2Engine::makeErrorJson(const std::string& message) {
+  std::string out;
+  out.reserve(message.size() + 16);
+  out.append("{\"error\":");
+  appendJsonEscapedString(out, message);
+  out.push_back('}');
+  return out;
+}
+
+void Pnr2Engine::Workspace::ensureSeqCapacity(size_t seqLen) {
+  const size_t dimSize = seqLen * DIM;
+  const size_t bioSize = seqLen * NUM_BIO_LABELS;
+  if (x.size() < dimSize) x.resize(dimSize);
+  if (normed.size() < dimSize) normed.resize(dimSize);
+  if (dwOut.size() < dimSize) dwOut.resize(dimSize);
+  if (h.size() < dimSize) h.resize(dimSize);
+  if (emit.size() < bioSize) emit.resize(bioSize);
+  if (dp.size() < bioSize) dp.resize(bioSize);
+  if (back.size() < bioSize) back.resize(bioSize);
+  if (alpha.size() < bioSize) alpha.resize(bioSize);
+  if (beta.size() < bioSize) beta.resize(bioSize);
+  if (blankPrefix.size() < seqLen + 1) blankPrefix.resize(seqLen + 1);
+}
+
+bool Pnr2Engine::loadModel(const uint8_t* data, size_t size) {
+  if (data == nullptr || size < 8) {
+    return false;
+  }
+  if (data[0] != 0x50 || data[1] != 0x4E || data[2] != 0x52 || data[3] != 0x32) {
+    return false;
+  }
+
+  const uint32_t metaLen = readU32Le(data + 4);
+  if (metaLen == 0 || static_cast<size_t>(metaLen) > size - 8) {
+    return false;
+  }
+
+  const size_t headerEnd = 8 + static_cast<size_t>(metaLen);
+  const size_t padMeta = (4 - (headerEnd % 4)) % 4;
+  if (padMeta > size - headerEnd) {
+    return false;
+  }
+  const size_t dataBase = headerEnd + padMeta;
+  const size_t dataSize = size - dataBase;
+
+  JsonValue metaRoot;
+  std::string parseErr;
+  JsonParser parser(reinterpret_cast<const char*>(data + 8), metaLen);
+  if (!parser.parse(metaRoot, parseErr) || metaRoot.type != JsonValue::Type::Object) {
+    return false;
+  }
+
+  const JsonValue* versionVal = metaRoot.find("version");
+  if (versionVal != nullptr &&
+      (versionVal->type != JsonValue::Type::Number || !versionVal->isInt ||
+       versionVal->intVal != 2)) {
+    return false;
+  }
+
+  const JsonValue* tensorsVal = metaRoot.find("tensors");
+  if (tensorsVal == nullptr || tensorsVal->type != JsonValue::Type::Array ||
+      tensorsVal->arrVal.empty()) {
+    return false;
+  }
+
+  std::unordered_map<std::string, std::vector<float>> unpacked;
+  unpacked.reserve(tensorsVal->arrVal.size());
+  size_t totalParams = 0;
+
+  for (const auto& tObj : tensorsVal->arrVal) {
+    if (tObj.type != JsonValue::Type::Object) return false;
+    const JsonValue* nameV = tObj.find("name");
+    const JsonValue* dtypeV = tObj.find("dtype");
+    const JsonValue* shapeV = tObj.find("shape");
+    const JsonValue* offsetV = tObj.find("offset");
+    const JsonValue* byteLenV = tObj.find("byteLength");
+    const JsonValue* scalesOffV = tObj.find("scalesOffset");
+    const JsonValue* scalesLenV = tObj.find("scalesLength");
+
+    if (!nameV || nameV->type != JsonValue::Type::String || nameV->strVal.empty()) return false;
+    if (!dtypeV || dtypeV->type != JsonValue::Type::String) return false;
+    if (!shapeV || shapeV->type != JsonValue::Type::Array || shapeV->arrVal.empty()) return false;
+    if (!offsetV || offsetV->type != JsonValue::Type::Number || !offsetV->isInt ||
+        offsetV->intVal < 0) {
+      return false;
+    }
+    if (!byteLenV || byteLenV->type != JsonValue::Type::Number || !byteLenV->isInt ||
+        byteLenV->intVal < 0) {
+      return false;
+    }
+    if (!scalesOffV || scalesOffV->type != JsonValue::Type::Number || !scalesOffV->isInt) {
+      return false;
+    }
+    if (!scalesLenV || scalesLenV->type != JsonValue::Type::Number || !scalesLenV->isInt ||
+        scalesLenV->intVal < 0) {
+      return false;
+    }
+
+    size_t elemCount = 1;
+    size_t rows = 0;
+    for (size_t si = 0; si < shapeV->arrVal.size(); ++si) {
+      const auto& dv = shapeV->arrVal[si];
+      if (dv.type != JsonValue::Type::Number || !dv.isInt || dv.intVal <= 0) return false;
+      const size_t dim = static_cast<size_t>(dv.intVal);
+      if (si == 0) rows = dim;
+      if (dim > std::numeric_limits<size_t>::max() / elemCount) return false;
+      elemCount *= dim;
+    }
+
+    const size_t offset = static_cast<size_t>(offsetV->intVal);
+    const size_t byteLength = static_cast<size_t>(byteLenV->intVal);
+    if (offset > dataSize || byteLength > dataSize - offset) return false;
+
+    std::vector<float> tensorData;
+    if (dtypeV->strVal == "f32") {
+      if ((byteLength % 4U) != 0U || (byteLength / 4U) != elemCount) return false;
+      tensorData.resize(elemCount);
+      const uint8_t* src = data + dataBase + offset;
+      for (size_t i = 0; i < elemCount; ++i) {
+        tensorData[i] = readF32Le(src + i * 4U);
+      }
+    } else if (dtypeV->strVal == "i8") {
+      if (rows == 0 || byteLength != elemCount || (byteLength % rows) != 0U) return false;
+      const size_t cols = byteLength / rows;
+      if (scalesOffV->intVal < 0) return false;
+      const size_t scalesOffset = static_cast<size_t>(scalesOffV->intVal);
+      const size_t scalesLength = static_cast<size_t>(scalesLenV->intVal);
+      if (scalesLength != rows) return false;
+      if (scalesLength > (std::numeric_limits<size_t>::max() / 4U)) return false;
+      const size_t scalesBytes = scalesLength * 4U;
+      if (scalesOffset > dataSize || scalesBytes > dataSize - scalesOffset) return false;
+
+      tensorData.resize(elemCount);
+      const uint8_t* qSrc = data + dataBase + offset;
+      const uint8_t* sSrc = data + dataBase + scalesOffset;
+      for (size_t r = 0; r < rows; ++r) {
+        const float scale = readF32Le(sSrc + r * 4U);
+        const size_t rOff = r * cols;
+        for (size_t c = 0; c < cols; ++c) {
+          const int8_t q = static_cast<int8_t>(qSrc[rOff + c]);
+          tensorData[rOff + c] = static_cast<float>(q) * scale;
+        }
+      }
+    } else {
+      return false;
+    }
+
+    if (elemCount > std::numeric_limits<size_t>::max() - totalParams) return false;
+    totalParams += elemCount;
+    unpacked.emplace(nameV->strVal, std::move(tensorData));
+  }
+
+  // Bind and strictly validate every required tensor and its exact expected size
+  ModelWeights next;
+  auto take = [&unpacked](const std::string& name, size_t expectedLen,
+                          std::vector<float>& dst) -> bool {
+    auto it = unpacked.find(name);
+    if (it == unpacked.end() || it->second.size() != expectedLen) return false;
+    dst = std::move(it->second);
+    return true;
+  };
+
+  if (!take("char_enc.emb_base.weight", 48 * 12, next.embBase)) return false;
+  if (!take("char_enc.emb_case.weight", 3 * 4, next.embCase)) return false;
+  if (!take("char_enc.emb_mod.weight", 5 * 4, next.embMod)) return false;
+  if (!take("char_enc.emb_tone.weight", 6 * 4, next.embTone)) return false;
+  if (!take("char_enc.emb_script.weight", 3 * 2, next.embScript)) return false;
+  std::vector<float> c3Raw;
+  std::vector<float> c5Raw;
+  if (!take("char_enc.conv3.weight", CHAR_H * CHAR_DIM * 3, c3Raw)) return false;
+  if (!take("char_enc.conv3.bias", CHAR_H, next.c3B)) return false;
+  if (!take("char_enc.conv5.weight", CHAR_H * CHAR_DIM * 5, c5Raw)) return false;
+  if (!take("char_enc.conv5.bias", CHAR_H, next.c5B)) return false;
+  next.c3W = transposeConv1dWeight(c3Raw, CHAR_H, CHAR_DIM, 3);
+  next.c5W = transposeConv1dWeight(c5Raw, CHAR_H, CHAR_DIM, 5);
+  if (!take("char_enc.proj.weight", TOK_CHAR_OUT * (CHAR_H * 4), next.cProjW)) return false;
+  if (!take("char_enc.proj.bias", TOK_CHAR_OUT, next.cProjB)) return false;
+  if (!take("in_proj.weight", DIM * (TOK_CHAR_OUT + TOKEN_META_DIM), next.inProjW)) return false;
+  if (!take("in_proj.bias", DIM, next.inProjB)) return false;
+  if (!take("in_norm.weight", DIM, next.inNormW)) return false;
+  if (!take("in_norm.bias", DIM, next.inNormB)) return false;
+
+  for (size_t idx = 0; idx < NUM_BLOCKS; ++idx) {
+    const std::string pfx = "blocks." + std::to_string(idx) + ".";
+    auto& blk = next.blocks[idx];
+    blk.dilation = BLOCK_DILATIONS[idx];
+    if (!take(pfx + "norm.weight", DIM, blk.normW)) return false;
+    if (!take(pfx + "norm.bias", DIM, blk.normB)) return false;
+    std::vector<float> dwRaw;
+    if (!take(pfx + "dw.weight", DIM * 5, dwRaw)) return false;
+    blk.dwW = transposeDepthwiseWeight(dwRaw, DIM, 5);
+    if (!take(pfx + "dw.bias", DIM, blk.dwB)) return false;
+    if (!take(pfx + "pw1.weight", BLOCK_H * DIM, blk.pw1W)) return false;
+    if (!take(pfx + "pw1.bias", BLOCK_H, blk.pw1B)) return false;
+    if (!take(pfx + "pw2.weight", DIM * BLOCK_H, blk.pw2W)) return false;
+    if (!take(pfx + "pw2.bias", DIM, blk.pw2B)) return false;
+  }
+
+  if (!take("out_norm.weight", DIM, next.outNormW)) return false;
+  if (!take("out_norm.bias", DIM, next.outNormB)) return false;
+  if (!take("bio_head.weight", NUM_BIO_LABELS * DIM, next.bioW)) return false;
+  if (!take("bio_head.bias", NUM_BIO_LABELS, next.bioB)) return false;
+  if (!take("crf.transitions", NUM_BIO_LABELS * NUM_BIO_LABELS, next.crfTrans)) return false;
+  if (!take("crf.start_transitions", NUM_BIO_LABELS, next.crfStart)) return false;
+  if (!take("crf.end_transitions", NUM_BIO_LABELS, next.crfEnd)) return false;
+  if (!take("title_gender_head.weight", 3 * DIM, next.tGenW)) return false;
+  if (!take("title_gender_head.bias", 3, next.tGenB)) return false;
+  if (!take("title_type_head.weight", 4 * DIM, next.tTypeW)) return false;
+  if (!take("title_type_head.bias", 4, next.tTypeB)) return false;
+  if (!take("attr_mlp.weight", LINK_D * (DIM * 3), next.attrMlpW)) return false;
+  if (!take("attr_mlp.bias", LINK_D, next.attrMlpB)) return false;
+  if (!take("name_mlp.weight", LINK_D * (DIM * 3), next.nameMlpW)) return false;
+  if (!take("name_mlp.bias", LINK_D, next.nameMlpB)) return false;
+  if (!take("biaffine_U", LINK_D * LINK_D, next.biaffineU)) return false;
+  if (!take("none_vec", LINK_D, next.noneVec)) return false;
+  if (!take("pair_w.weight", PAIR_FEAT_DIM, next.pairW)) return false;
+
+  next.rawBytes = size;
+  next.paramCount = totalParams;
+
+  weights_ = std::move(next);
+  rawBytes_ = size;
+  paramCount_ = totalParams;
+  modelLoaded_ = true;
+  return true;
+}
+
+bool Pnr2Engine::parseTokensJson(const std::string& inputJson,
+                                 std::vector<TokenInput>& outTokens,
+                                 std::string& errorOut) {
+  outTokens.clear();
+  JsonValue root;
+  JsonParser parser(inputJson.data(), inputJson.size());
+  if (!parser.parse(root, errorOut)) {
+    return false;
+  }
+  if (root.type != JsonValue::Type::Object) {
+    errorOut = "Input JSON root must be an object";
+    return false;
+  }
+  const JsonValue* tokensVal = root.find("tokens");
+  if (tokensVal == nullptr || tokensVal->type != JsonValue::Type::Array) {
+    errorOut = "Missing or invalid 'tokens' array";
+    return false;
+  }
+  if (tokensVal->arrVal.size() > MAX_SEQ_TOKENS) {
+    errorOut = "Token count exceeds maximum limit of " + std::to_string(MAX_SEQ_TOKENS);
+    return false;
+  }
+
+  outTokens.reserve(tokensVal->arrVal.size());
+  for (size_t idx = 0; idx < tokensVal->arrVal.size(); ++idx) {
+    const auto& obj = tokensVal->arrVal[idx];
+    if (obj.type != JsonValue::Type::Object) {
+      errorOut = "Token element at index " + std::to_string(idx) + " must be an object";
+      return false;
+    }
+
+    TokenInput tok;
+    const JsonValue* cleanV = obj.find("clean");
+    const JsonValue* kindV = obj.find("kind");
+    const JsonValue* casingV = obj.find("casing");
+    const JsonValue* lineIdxV = obj.find("lineIdx");
+    const JsonValue* tabColIdxV = obj.find("tabColIdx");
+    const JsonValue* spaceBeforeV = obj.find("spaceBefore");
+    const JsonValue* spaceAfterV = obj.find("spaceAfter");
+    const JsonValue* startV = obj.find("start");
+    const JsonValue* endV = obj.find("end");
+
+    if (!cleanV || cleanV->type != JsonValue::Type::String) {
+      errorOut = "Token missing string 'clean' at index " + std::to_string(idx);
+      return false;
+    }
+    tok.clean = cleanV->strVal;
+
+    if (!kindV || kindV->type != JsonValue::Type::String ||
+        !parseTokenKind(kindV->strVal, tok.kind)) {
+      errorOut = "Token invalid 'kind' at index " + std::to_string(idx);
+      return false;
+    }
+    if (!casingV || casingV->type != JsonValue::Type::String ||
+        !parseTokenCasing(casingV->strVal, tok.casing)) {
+      errorOut = "Token invalid 'casing' at index " + std::to_string(idx);
+      return false;
+    }
+    if (lineIdxV != nullptr) {
+      if (lineIdxV->type != JsonValue::Type::Number) {
+        errorOut = "Token invalid 'lineIdx' at index " + std::to_string(idx);
+        return false;
+      }
+      tok.lineIdx = static_cast<int32_t>(lineIdxV->intVal);
+    }
+    if (tabColIdxV != nullptr) {
+      if (tabColIdxV->type != JsonValue::Type::Number) {
+        errorOut = "Token invalid 'tabColIdx' at index " + std::to_string(idx);
+        return false;
+      }
+      tok.tabColIdx = static_cast<int32_t>(tabColIdxV->intVal);
+    }
+    if (spaceBeforeV != nullptr) {
+      if (spaceBeforeV->type != JsonValue::Type::Bool) {
+        errorOut = "Token invalid 'spaceBefore' at index " + std::to_string(idx);
+        return false;
+      }
+      tok.spaceBefore = spaceBeforeV->boolVal;
+    }
+    if (spaceAfterV != nullptr) {
+      if (spaceAfterV->type != JsonValue::Type::Bool) {
+        errorOut = "Token invalid 'spaceAfter' at index " + std::to_string(idx);
+        return false;
+      }
+      tok.spaceAfter = spaceAfterV->boolVal;
+    }
+    if (startV != nullptr && startV->type == JsonValue::Type::Number) {
+      tok.start = static_cast<int32_t>(startV->intVal);
+    }
+    if (endV != nullptr && endV->type == JsonValue::Type::Number) {
+      tok.end = static_cast<int32_t>(endV->intVal);
+    }
+
+    outTokens.push_back(std::move(tok));
+  }
+  return true;
+}
+
+bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
+                             Prediction& out,
+                             std::string& errorOut) {
+  if (!modelLoaded_) {
+    errorOut = "Model not loaded";
+    return false;
+  }
+
+  const size_t T = tokens.size();
+  if (T > MAX_SEQ_TOKENS) {
+    errorOut = "Token count exceeds maximum limit of " + std::to_string(MAX_SEQ_TOKENS);
+    return false;
+  }
+
+  const auto t0 = std::chrono::steady_clock::now();
+
+  out.bioIds.clear();
+  out.marginals.clear();
+  out.spans.clear();
+  out.titleAttrs.clear();
+  out.links.clear();
+
+  if (T == 0) {
+    const auto t1 = std::chrono::steady_clock::now();
+    out.inferenceMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    lastInferenceMs_ = out.inferenceMs;
+    return true;
+  }
+
+  scratch_.ensureSeqCapacity(T);
+
+  // Stack-allocated small per-token buffers (zero heap allocations inside inference loop)
+  uint8_t baseBuf[MAX_CHARS_PER_TOKEN];
+  uint8_t caseBuf[MAX_CHARS_PER_TOKEN];
+  uint8_t modBuf[MAX_CHARS_PER_TOKEN];
+  uint8_t toneBuf[MAX_CHARS_PER_TOKEN];
+  uint8_t scriptBuf[MAX_CHARS_PER_TOKEN];
+  float charBuf[MAX_CHARS_PER_TOKEN * CHAR_DIM];
+  float c3Out[MAX_CHARS_PER_TOKEN * CHAR_H];
+  float c5Out[MAX_CHARS_PER_TOKEN * CHAR_H];
+  float pooled[CHAR_H * 4];
+  float inCat[TOK_CHAR_OUT + TOKEN_META_DIM];
+  float xPre[DIM];
+
+  const auto& tables = getCharTables();
+
+  // 1. Factored CharCNN + Token Meta -> x[T, DIM]
+  for (size_t t = 0; t < T; ++t) {
+    const auto& tok = tokens[t];
+    std::memset(baseBuf, 0, sizeof(baseBuf));
+    std::memset(caseBuf, 0, sizeof(caseBuf));
+    std::memset(modBuf, 0, sizeof(modBuf));
+    std::memset(toneBuf, 0, sizeof(toneBuf));
+    std::memset(scriptBuf, 0, sizeof(scriptBuf));
+
+    const size_t cpLen = decodeUtf8CodePoints(tok.clean, scratch_.cpScratch);
+    size_t rawLen = cpLen;
+    if (cpLen <= MAX_CHARS_PER_TOKEN) {
+      for (size_t i = 0; i < cpLen; ++i) {
+        const uint16_t p = tables.lookup(scratch_.cpScratch[i]);
+        baseBuf[i] = static_cast<uint8_t>(p & 63U);
+        caseBuf[i] = static_cast<uint8_t>((p >> 6U) & 3U);
+        modBuf[i] = static_cast<uint8_t>((p >> 8U) & 7U);
+        toneBuf[i] = static_cast<uint8_t>((p >> 11U) & 7U);
+        scriptBuf[i] = static_cast<uint8_t>((p >> 14U) & 3U);
+      }
+    } else {
+      rawLen = MAX_CHARS_PER_TOKEN;
+      for (size_t i = 0; i < 12; ++i) {
+        const uint16_t p = tables.lookup(scratch_.cpScratch[i]);
+        baseBuf[i] = static_cast<uint8_t>(p & 63U);
+        caseBuf[i] = static_cast<uint8_t>((p >> 6U) & 3U);
+        modBuf[i] = static_cast<uint8_t>((p >> 8U) & 7U);
+        toneBuf[i] = static_cast<uint8_t>((p >> 11U) & 7U);
+        scriptBuf[i] = static_cast<uint8_t>((p >> 14U) & 3U);
+      }
+      for (size_t i = 0; i < 4; ++i) {
+        const uint16_t p = tables.lookup(scratch_.cpScratch[cpLen - 4 + i]);
+        const size_t idx = 12 + i;
+        baseBuf[idx] = static_cast<uint8_t>(p & 63U);
+        caseBuf[idx] = static_cast<uint8_t>((p >> 6U) & 3U);
+        modBuf[idx] = static_cast<uint8_t>((p >> 8U) & 7U);
+        toneBuf[idx] = static_cast<uint8_t>((p >> 11U) & 7U);
+        scriptBuf[idx] = static_cast<uint8_t>((p >> 14U) & 3U);
+      }
+    }
+
+    const size_t L = std::max<size_t>(1, rawLen);
+    // Exact border-padding parity: fill positions 0..min(16, L+2) seen by conv5 for t in [0..L-1]
+    const size_t fillEnd = std::min<size_t>(MAX_CHARS_PER_TOKEN, L + 2);
+    for (size_t i = 0; i < fillEnd; ++i) {
+      float* __restrict dst = charBuf + i * CHAR_DIM;
+      std::memcpy(dst, weights_.embBase.data() + static_cast<size_t>(baseBuf[i]) * 12,
+                  12 * sizeof(float));
+      std::memcpy(dst + 12, weights_.embCase.data() + static_cast<size_t>(caseBuf[i]) * 4,
+                  4 * sizeof(float));
+      std::memcpy(dst + 16, weights_.embMod.data() + static_cast<size_t>(modBuf[i]) * 4,
+                  4 * sizeof(float));
+      std::memcpy(dst + 20, weights_.embTone.data() + static_cast<size_t>(toneBuf[i]) * 4,
+                  4 * sizeof(float));
+      const size_t scOff = static_cast<size_t>(scriptBuf[i]) * 2;
+      dst[24] = weights_.embScript[scOff];
+      dst[25] = weights_.embScript[scOff + 1];
+    }
+
+    conv1dGeluTransposed<CHAR_DIM, CHAR_H, 3>(charBuf, MAX_CHARS_PER_TOKEN, weights_.c3W.data(),
+                                              weights_.c3B.data(), c3Out, L);
+    conv1dGeluTransposed<CHAR_DIM, CHAR_H, 5>(charBuf, MAX_CHARS_PER_TOKEN, weights_.c5W.data(),
+                                              weights_.c5B.data(), c5Out, L);
+
+    const float invL = 1.0f / static_cast<float>(L);
+    for (size_t c = 0; c < CHAR_H; ++c) {
+      float mx3 = -std::numeric_limits<float>::infinity();
+      float s3 = 0.0f;
+      float mx5 = -std::numeric_limits<float>::infinity();
+      float s5 = 0.0f;
+      for (size_t i = 0; i < L; ++i) {
+        const float v3 = c3Out[i * CHAR_H + c];
+        const float v5 = c5Out[i * CHAR_H + c];
+        if (v3 > mx3) mx3 = v3;
+        if (v5 > mx5) mx5 = v5;
+        s3 += v3;
+        s5 += v5;
+      }
+      pooled[c] = mx3;
+      pooled[CHAR_H + c] = s3 * invL;
+      pooled[CHAR_H * 2 + c] = mx5;
+      pooled[CHAR_H * 3 + c] = s5 * invL;
+    }
+
+    linearRowFixed<CHAR_H * 4, TOK_CHAR_OUT>(pooled, weights_.cProjW.data(),
+                                             weights_.cProjB.data(), inCat);
+
+    // 16-dim Token Meta encoder
+    float* metaOut = inCat + TOK_CHAR_OUT;
+    std::memset(metaOut, 0, TOKEN_META_DIM * sizeof(float));
+    metaOut[static_cast<size_t>(tok.kind)] = 1.0f;
+    metaOut[7 + static_cast<size_t>(tok.casing)] = 1.0f;
+    metaOut[12] = static_cast<float>(
+        std::min(1.5, std::log1p(static_cast<double>(cpLen)) / 3.0));
+    size_t digits = 0;
+    for (const unsigned char ch : tok.clean) {
+      if (ch >= '0' && ch <= '9') ++digits;
+    }
+    metaOut[13] = cpLen > 0 ? static_cast<float>(static_cast<double>(digits) /
+                                                 static_cast<double>(cpLen))
+                            : 0.0f;
+    metaOut[14] = tok.spaceBefore ? 1.0f : 0.0f;
+    metaOut[15] = tok.spaceAfter ? 1.0f : 0.0f;
+
+    linearRowFixed<TOK_CHAR_OUT + TOKEN_META_DIM, DIM>(inCat, weights_.inProjW.data(),
+                                                       weights_.inProjB.data(), xPre);
+    layerNormRow(xPre, weights_.inNormW.data(), weights_.inNormB.data(), DIM,
+                 scratch_.x.data() + t * DIM);
+  }
+
+  // 2. 6 Pre-Norm Depthwise-Separable Dilated CNN blocks
+  float pw1Out[BLOCK_H];
+  float pw2Out[DIM];
+  for (size_t bi = 0; bi < NUM_BLOCKS; ++bi) {
+    const auto& blk = weights_.blocks[bi];
+    for (size_t t = 0; t < T; ++t) {
+      layerNormRow(scratch_.x.data() + t * DIM, blk.normW.data(), blk.normB.data(), DIM,
+                   scratch_.normed.data() + t * DIM);
+    }
+    depthwiseConv1dDilatedTransposed<DIM, 5>(scratch_.normed.data(), T, blk.dwW.data(),
+                                             blk.dwB.data(), blk.dilation, scratch_.dwOut.data());
+    for (size_t t = 0; t < T; ++t) {
+      linearRowFixed<DIM, BLOCK_H>(scratch_.dwOut.data() + t * DIM, blk.pw1W.data(),
+                                   blk.pw1B.data(), pw1Out);
+      for (size_t k = 0; k < BLOCK_H; ++k) pw1Out[k] = gelu(pw1Out[k]);
+      linearRowFixed<BLOCK_H, DIM>(pw1Out, blk.pw2W.data(), blk.pw2B.data(), pw2Out);
+      float* __restrict xRow = scratch_.x.data() + t * DIM;
+      for (size_t d = 0; d < DIM; ++d) xRow[d] += pw2Out[d];
+    }
+  }
+
+  for (size_t t = 0; t < T; ++t) {
+    layerNormRow(scratch_.x.data() + t * DIM, weights_.outNormW.data(), weights_.outNormB.data(),
+                 DIM, scratch_.h.data() + t * DIM);
+  }
+
+  // 3. Head 1: BIO emissions + BIO-masked Viterbi + Forward-Backward marginals
+  constexpr size_t C = NUM_BIO_LABELS;
+  for (size_t t = 0; t < T; ++t) {
+    linearRowFixed<DIM, NUM_BIO_LABELS>(scratch_.h.data() + t * DIM, weights_.bioW.data(),
+                                        weights_.bioB.data(), scratch_.emit.data() + t * C);
+  }
+
+  constexpr float NEG = -1e4f;
+  for (size_t c = 0; c < C; ++c) {
+    scratch_.dp[c] = (startValid_[c] ? weights_.crfStart[c] : NEG) + scratch_.emit[c];
+  }
+  for (size_t t = 1; t < T; ++t) {
+    const size_t prevOff = (t - 1) * C;
+    const size_t curOff = t * C;
+    for (size_t j = 0; j < C; ++j) {
+      float best = -std::numeric_limits<float>::infinity();
+      int8_t bestI = 0;
+      for (size_t i = 0; i < C; ++i) {
+        const float tr = validMask_[i * C + j] ? weights_.crfTrans[i * C + j] : NEG;
+        const float sc = scratch_.dp[prevOff + i] + tr;
+        if (sc > best) {
+          best = sc;
+          bestI = static_cast<int8_t>(i);
+        }
+      }
+      scratch_.dp[curOff + j] = best + scratch_.emit[curOff + j];
+      scratch_.back[curOff + j] = bestI;
+    }
+  }
+
+  uint8_t bestLast = 0;
+  float bestScore = -std::numeric_limits<float>::infinity();
+  for (size_t c = 0; c < C; ++c) {
+    const float sc = scratch_.dp[(T - 1) * C + c] + weights_.crfEnd[c];
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestLast = static_cast<uint8_t>(c);
+    }
+  }
+
+  out.bioIds.resize(T);
+  out.bioIds[T - 1] = bestLast;
+  for (size_t t = T - 1; t > 0; --t) {
+    out.bioIds[t - 1] = static_cast<uint8_t>(scratch_.back[t * C + out.bioIds[t]]);
+  }
+
+  // Forward-backward (BIO-masked) for calibrated per-token marginals
+  float tmp[C];
+  for (size_t c = 0; c < C; ++c) {
+    scratch_.alpha[c] = (startValid_[c] ? weights_.crfStart[c] : NEG) + scratch_.emit[c];
+  }
+  for (size_t t = 1; t < T; ++t) {
+    const size_t pOff = (t - 1) * C;
+    const size_t cOff = t * C;
+    for (size_t j = 0; j < C; ++j) {
+      for (size_t i = 0; i < C; ++i) {
+        const float tr = validMask_[i * C + j] ? weights_.crfTrans[i * C + j] : NEG;
+        tmp[i] = scratch_.alpha[pOff + i] + tr;
+      }
+      scratch_.alpha[cOff + j] = logSumExp(tmp, C) + scratch_.emit[cOff + j];
+    }
+  }
+  for (size_t c = 0; c < C; ++c) {
+    scratch_.beta[(T - 1) * C + c] = weights_.crfEnd[c];
+    tmp[c] = scratch_.alpha[(T - 1) * C + c] + weights_.crfEnd[c];
+  }
+  const float logZ = logSumExp(tmp, C);
+  for (size_t t = T - 1; t > 0; --t) {
+    const size_t cOff = (t - 1) * C;
+    const size_t nOff = t * C;
+    for (size_t i = 0; i < C; ++i) {
+      for (size_t j = 0; j < C; ++j) {
+        const float tr = validMask_[i * C + j] ? weights_.crfTrans[i * C + j] : NEG;
+        tmp[j] = tr + scratch_.emit[nOff + j] + scratch_.beta[nOff + j];
+      }
+      scratch_.beta[cOff + i] = logSumExp(tmp, C);
+    }
+  }
+
+  out.marginals.resize(T);
+  for (size_t t = 0; t < T; ++t) {
+    const uint8_t tag = out.bioIds[t];
+    const double p = std::exp(static_cast<double>(scratch_.alpha[t * C + tag]) +
+                              static_cast<double>(scratch_.beta[t * C + tag]) -
+                              static_cast<double>(logZ));
+    out.marginals[t] = static_cast<float>(std::min(1.0, std::max(0.0, p)));
+  }
+
+  // Extract spans
+  // BIO IDs: 0=O, 1=B-NAME, 2=I-NAME, 3=B-CONTACT_NAME, 4=I-CONTACT_NAME,
+  // 5=B-TITLE, 6=I-TITLE, 7=B-DOB, 8=I-DOB, 9=B-DOC, 10=I-DOC, 11=B-DATE_OTHER, 12=I-DATE_OTHER
+  scratch_.nameSpanIndices.clear();
+  scratch_.titleSpanIndices.clear();
+  scratch_.attrSpanIndices.clear();
+
+  for (size_t i = 0; i < T;) {
+    const uint8_t tag = out.bioIds[i];
+    if (tag >= 1 && (tag % 2U) == 1U) {
+      const uint8_t labelId = static_cast<uint8_t>((tag - 1) / 2);
+      const uint8_t insideTag = static_cast<uint8_t>(tag + 1);
+      size_t j = i + 1;
+      float minP = out.marginals[i];
+      while (j < T && out.bioIds[j] == insideTag) {
+        if (out.marginals[j] < minP) minP = out.marginals[j];
+        ++j;
+      }
+      const size_t spanIdx = out.spans.size();
+      out.spans.push_back(NeuralSpan{labelId, static_cast<int32_t>(i), static_cast<int32_t>(j),
+                                     minP});
+      if (labelId == 0) {
+        scratch_.nameSpanIndices.push_back(spanIdx);
+      } else if (labelId == 2) {
+        scratch_.titleSpanIndices.push_back(spanIdx);
+        scratch_.attrSpanIndices.push_back(spanIdx);
+      } else if (labelId == 3 || labelId == 4) {
+        scratch_.attrSpanIndices.push_back(spanIdx);
+      }
+      i = j;
+    } else {
+      ++i;
+    }
+  }
+
+  // 4. Head 2: TITLE attributes
+  float pooledTit[DIM];
+  float gLogits[3];
+  float tLogits[4];
+  out.titleAttrs.reserve(scratch_.titleSpanIndices.size());
+  for (const size_t spanIdx : scratch_.titleSpanIndices) {
+    const auto& ts = out.spans[spanIdx];
+    const float inv = 1.0f / static_cast<float>(std::max<int32_t>(1, ts.tEnd - ts.tStart));
+    for (size_t d = 0; d < DIM; ++d) {
+      float sum = 0.0f;
+      for (int32_t t = ts.tStart; t < ts.tEnd; ++t) {
+        sum += scratch_.h[static_cast<size_t>(t) * DIM + d];
+      }
+      pooledTit[d] = sum * inv;
+    }
+    linearRowFixed<DIM, 3>(pooledTit, weights_.tGenW.data(), weights_.tGenB.data(), gLogits);
+    softmaxInplace(gLogits, 3);
+    linearRowFixed<DIM, 4>(pooledTit, weights_.tTypeW.data(), weights_.tTypeB.data(), tLogits);
+    softmaxInplace(tLogits, 4);
+
+    uint8_t gBest = 0;
+    for (uint8_t k = 1; k < 3; ++k) {
+      if (gLogits[k] > gLogits[gBest]) gBest = k;
+    }
+    uint8_t tBest = 0;
+    for (uint8_t k = 1; k < 4; ++k) {
+      if (tLogits[k] > tLogits[tBest]) tBest = k;
+    }
+    out.titleAttrs.push_back(TitleAttrPrediction{gBest, gLogits[gBest], tBest, tLogits[tBest]});
+  }
+
+  // 5. Head 3: Biaffine 32d + 10d pair geometry
+  const size_t N = scratch_.nameSpanIndices.size();
+  float repBuf[DIM * 3];
+  if (scratch_.nameProj.size() < (N + 1) * LINK_D) {
+    scratch_.nameProj.resize((N + 1) * LINK_D);
+  }
+  for (size_t ni = 0; ni < N; ++ni) {
+    const auto& ns = out.spans[scratch_.nameSpanIndices[ni]];
+    spanRepr(scratch_.h.data(), ns.tStart, ns.tEnd, repBuf);
+    float* dst = scratch_.nameProj.data() + ni * LINK_D;
+    linearRowFixed<DIM * 3, LINK_D>(repBuf, weights_.nameMlpW.data(), weights_.nameMlpB.data(),
+                                    dst);
+    for (size_t d = 0; d < LINK_D; ++d) dst[d] = gelu(dst[d]);
+  }
+  std::memcpy(scratch_.nameProj.data() + N * LINK_D, weights_.noneVec.data(),
+              LINK_D * sizeof(float));
+
+  // O(1) blank-line prefix sum
+  scratch_.blankPrefix[0] = 0;
+  for (size_t k = 0; k < T; ++k) {
+    scratch_.blankPrefix[k + 1] =
+        scratch_.blankPrefix[k] + (tokens[k].kind == TokenKind::BlankNl ? 1 : 0);
+  }
+  auto hasBlankBetween = [this](int32_t a, int32_t b) noexcept -> bool {
+    const int32_t lo = a < b ? a : b;
+    const int32_t hi = a < b ? b : a;
+    return scratch_.blankPrefix[static_cast<size_t>(hi)] >
+           scratch_.blankPrefix[static_cast<size_t>(lo)];
+  };
+
+  float aProj[LINK_D];
+  float aU[LINK_D];
+  float pf[PAIR_FEAT_DIM];
+  int32_t ordCount[3] = {0, 0, 0};
+
+  out.links.reserve(scratch_.attrSpanIndices.size());
+  for (const size_t spanIdx : scratch_.attrSpanIndices) {
+    const auto& as = out.spans[spanIdx];
+    const uint8_t ak = (as.labelId == 2) ? 0 : (as.labelId == 3 ? 1 : 2);
+    const int32_t aOrd = ordCount[ak]++;
+
+    spanRepr(scratch_.h.data(), as.tStart, as.tEnd, repBuf);
+    linearRowFixed<DIM * 3, LINK_D>(repBuf, weights_.attrMlpW.data(), weights_.attrMlpB.data(),
+                                    aProj);
+    for (size_t d = 0; d < LINK_D; ++d) aProj[d] = gelu(aProj[d]);
+
+    for (size_t j = 0; j < LINK_D; ++j) {
+      float sum = 0.0f;
+      for (size_t i = 0; i < LINK_D; ++i) {
+        sum += aProj[i] * weights_.biaffineU[i * LINK_D + j];
+      }
+      aU[j] = sum;
+    }
+
+    LinkPrediction lp;
+    lp.attrSpan = as;
+    lp.attrKind = ak;
+    lp.probs.resize(N + 1);
+
+    for (size_t ni = 0; ni <= N; ++ni) {
+      float sc = 0.0f;
+      const float* nPtr = scratch_.nameProj.data() + ni * LINK_D;
+      for (size_t j = 0; j < LINK_D; ++j) sc += aU[j] * nPtr[j];
+      if (ni < N) {
+        const auto& ns = out.spans[scratch_.nameSpanIndices[ni]];
+        const auto& at = tokens[static_cast<size_t>(as.tStart)];
+        const auto& nt = tokens[static_cast<size_t>(ns.tStart)];
+        computePairFeatures(at.lineIdx, as.tStart, at.tabColIdx, aOrd, ak, nt.lineIdx, ns.tStart,
+                            nt.tabColIdx, static_cast<int32_t>(ni),
+                            hasBlankBetween(as.tStart, ns.tStart), pf);
+        for (size_t p = 0; p < PAIR_FEAT_DIM; ++p) sc += pf[p] * weights_.pairW[p];
+      }
+      lp.probs[ni] = sc;
+    }
+
+    softmaxInplace(lp.probs.data(), N + 1);
+    size_t best = 0;
+    for (size_t k = 1; k <= N; ++k) {
+      if (lp.probs[k] > lp.probs[best]) best = k;
+    }
+    lp.targetNameIdx = (best < N) ? static_cast<int32_t>(best) : -1;
+    lp.conf = lp.probs[best];
+    out.links.push_back(std::move(lp));
+  }
+
+  const auto t1 = std::chrono::steady_clock::now();
+  out.inferenceMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+  lastInferenceMs_ = out.inferenceMs;
+  return true;
+}
+
+std::string Pnr2Engine::serializePredictionJson(const Prediction& pred) {
+  std::string out;
+  out.reserve(512 + pred.bioIds.size() * 24 + pred.links.size() * 96);
+
+  out.append("{\"bioIds\":[");
+  for (size_t i = 0; i < pred.bioIds.size(); ++i) {
+    if (i > 0) out.push_back(',');
+    appendJsonInt(out, pred.bioIds[i]);
+  }
+
+  out.append("],\"bioLabels\":[");
+  for (size_t i = 0; i < pred.bioIds.size(); ++i) {
+    if (i > 0) out.push_back(',');
+    const uint8_t id = pred.bioIds[i] < NUM_BIO_LABELS ? pred.bioIds[i] : 0;
+    out.push_back('"');
+    out.append(BIO_LABEL_NAMES[id]);
+    out.push_back('"');
+  }
+
+  out.append("],\"marginals\":[");
+  for (size_t i = 0; i < pred.marginals.size(); ++i) {
+    if (i > 0) out.push_back(',');
+    appendJsonFloat(out, pred.marginals[i]);
+  }
+
+  out.append("],\"spans\":[");
+  for (size_t i = 0; i < pred.spans.size(); ++i) {
+    if (i > 0) out.push_back(',');
+    appendSpanJson(out, pred.spans[i]);
+  }
+
+  out.append("],\"titleAttrs\":[");
+  for (size_t i = 0; i < pred.titleAttrs.size(); ++i) {
+    if (i > 0) out.push_back(',');
+    const auto& ta = pred.titleAttrs[i];
+    out.append("{\"gender\":");
+    appendJsonInt(out, ta.gender);
+    out.append(",\"genderConf\":");
+    appendJsonFloat(out, ta.genderConf);
+    out.append(",\"type\":");
+    appendJsonInt(out, ta.type);
+    out.append(",\"typeConf\":");
+    appendJsonFloat(out, ta.typeConf);
+    out.push_back('}');
+  }
+
+  out.append("],\"links\":[");
+  for (size_t i = 0; i < pred.links.size(); ++i) {
+    if (i > 0) out.push_back(',');
+    const auto& lk = pred.links[i];
+    out.append("{\"attrSpan\":");
+    appendSpanJson(out, lk.attrSpan);
+    out.append(",\"attrKind\":");
+    appendJsonInt(out, lk.attrKind);
+    out.append(",\"targetNameIdx\":");
+    appendJsonInt(out, lk.targetNameIdx);
+    out.append(",\"conf\":");
+    appendJsonFloat(out, lk.conf);
+    out.append(",\"probs\":[");
+    for (size_t p = 0; p < lk.probs.size(); ++p) {
+      if (p > 0) out.push_back(',');
+      appendJsonFloat(out, lk.probs[p]);
+    }
+    out.append("]}");
+  }
+
+  out.append("],\"inferenceMs\":");
+  appendJsonFloat(out, pred.inferenceMs);
+  out.push_back('}');
+  return out;
+}
+
+std::string Pnr2Engine::inferJson(const std::string& inputJson) {
+  if (!modelLoaded_) {
+    return makeErrorJson("Model not loaded");
+  }
+
+  std::vector<TokenInput> tokens;
+  std::string err;
+  if (!parseTokensJson(inputJson, tokens, err)) {
+    return makeErrorJson(err);
+  }
+
+  Prediction pred;
+  if (!inferTokens(tokens, pred, err)) {
+    return makeErrorJson(err);
+  }
+
+  return serializePredictionJson(pred);
+}
+
+} // namespace margelo::nitro::datacomvn_tinyaeroner

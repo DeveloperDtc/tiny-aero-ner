@@ -10,6 +10,7 @@ add_library(
         SHARED
         src/main/cpp/cpp-adapter.cpp
         ../cpp/HybridTinyAeroNer.cpp
+        ../cpp/Pnr2Engine.cpp
 )
 
 # Add Nitrogen specs :)

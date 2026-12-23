@@ -16,7 +16,10 @@ Pod::Spec.new do |s|
   s.source_files = [
     "ios/**/*.{swift}",
     "ios/**/*.{m,mm}",
-    "cpp/**/*.{hpp,cpp}",
+    "cpp/*.{hpp,cpp}",
+  ]
+  s.exclude_files = [
+    "cpp/tests/**/*",
   ]
 
   s.dependency 'React-jsi'

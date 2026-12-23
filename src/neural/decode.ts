@@ -25,7 +25,7 @@ import type {
 } from '../types.ts';
 import { inferPaxTypeFromDob, isFlightDateBoundaryRisk } from '../validate.ts';
 import { loadNeuralModel, runNeuralModel } from './model.ts';
-import type { LoadedNeuralModel, NeuralSpan } from './model.ts';
+import type { LoadedNeuralModel, NeuralPrediction, NeuralSpan } from './model.ts';
 import { parseNeuralDateSpan, parseNeuralDocSpan, parseNeuralNameSpan } from './parse-fields.ts';
 import { TITLE_GENDER_LABELS, TITLE_TYPE_LABELS } from './types.ts';
 import { NEURAL_WEIGHTS_BASE64 } from './weights.generated.ts';
@@ -231,17 +231,23 @@ function assignOneToOne<T extends { probs: Float32Array; span: NeuralSpan }>(
   return assigned;
 }
 
+export type NeuralPredictor = (tokens: readonly Token[]) => NeuralPrediction;
+
+function defaultNeuralPredictor(tokens: readonly Token[]): NeuralPrediction {
+  return runNeuralModel(getNeuralModel(), tokens);
+}
+
 function parseSingleChunkNeural(
   rawInput: string,
   todayIso: string,
   flightDateIso: string,
   flightDateDefaulted: boolean,
+  predictor: NeuralPredictor,
 ): ParseResult {
   const doc = tokenize(rawInput);
   const { tokens, norm } = doc;
   const rawLower = norm.raw.toLowerCase();
-  const model = getNeuralModel();
-  const pred = runNeuralModel(model, tokens);
+  const pred = predictor(tokens);
 
   const rawNameSpans = pred.spans.filter(s => s.label === 'NAME');
   const titleSpans = pred.spans.filter(s => s.label === 'TITLE');
@@ -629,7 +635,11 @@ function parseSingleChunkNeural(
   return { passengers, unassigned, warnings: [...warnings], engine: 'neural' };
 }
 
-export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {}): ParseResult {
+export function parsePassengersNeuralWithPredictor(
+  rawInput: string,
+  predictor: NeuralPredictor,
+  opts: ParseOptions = {},
+): ParseResult {
   const todayIso = opts.today ?? getDefaultTodayIso();
   const flightDateDefaulted = !opts.flightDate;
   const flightDateIso = opts.flightDate ?? todayIso;
@@ -644,7 +654,7 @@ export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {})
     const unassigned: UnassignedSpan[] = [];
     const warnings = new Set<ReasonCode>(gdsRes.passengers.flatMap(p => p.warnings));
     for (const lo of gdsRes.leftoverLines) {
-      const sub = parsePassengersNeural(lo.text, opts);
+      const sub = parsePassengersNeuralWithPredictor(lo.text, predictor, opts);
       for (const p of sub.passengers) allPax.push(shiftPassengerSpan(p, lo.startOffset));
       for (const u of sub.unassigned) unassigned.push({ ...u, span: shiftSpan(u.span, lo.startOffset) ?? u.span });
       for (const w of sub.warnings) warnings.add(w);
@@ -656,17 +666,21 @@ export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {})
   // Safe chunking for huge pastes (>256 tokens) keeps memory & latency strictly bounded!
   const chunks = splitRawIntoChunks(rawInput);
   if (chunks.length <= 1) {
-    return parseSingleChunkNeural(rawInput, todayIso, flightDateIso, flightDateDefaulted);
+    return parseSingleChunkNeural(rawInput, todayIso, flightDateIso, flightDateDefaulted, predictor);
   }
   const allPax: PassengerResult[] = [];
   const unassigned: UnassignedSpan[] = [];
   const warnings = new Set<ReasonCode>();
   for (const ch of chunks) {
-    const sub = parseSingleChunkNeural(ch.text, todayIso, flightDateIso, flightDateDefaulted);
+    const sub = parseSingleChunkNeural(ch.text, todayIso, flightDateIso, flightDateDefaulted, predictor);
     for (const p of sub.passengers) allPax.push(shiftPassengerSpan(p, ch.startOffset));
     for (const u of sub.unassigned) unassigned.push({ ...u, span: shiftSpan(u.span, ch.startOffset) ?? u.span });
     for (const w of sub.warnings) warnings.add(w);
   }
   allPax.sort((a, b) => a.sourceSpan[0] - b.sourceSpan[0] || a.sourceSpan[1] - b.sourceSpan[1]);
   return { passengers: allPax, unassigned, warnings: [...warnings], engine: 'neural' };
+}
+
+export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {}): ParseResult {
+  return parsePassengersNeuralWithPredictor(rawInput, defaultNeuralPredictor, opts);
 }

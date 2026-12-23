@@ -6,7 +6,13 @@ import { formatDocType, formatGender } from '../labels.ts';
 interface Props {
   legacy: { items: LegacyPassenger[]; ms: number };
   hybrid: { res: ParseResult; ms: number };
-  neural: { res: ParseResult; ms: number; rawBytes?: number };
+  neural: {
+    res: ParseResult;
+    ms: number;
+    rawBytes?: number;
+    backend?: 'Nitro C++' | 'PureTS';
+    nativeMs?: number;
+  };
 }
 
 function summarizeLegacy(p: LegacyPassenger): string {
@@ -47,6 +53,11 @@ function summarizeV2(res: ParseResult): string[] {
 
 export function CompareView({ legacy, hybrid, neural }: Props) {
   const neuralKb = ((neural.rawBytes ?? 135924) / 1024).toFixed(1);
+  const neuralBackend = neural.backend ?? 'PureTS';
+  const nativeSuffix =
+    neural.nativeMs !== undefined
+      ? ` · kernel ${neural.nativeMs.toFixed(2)} ms`
+      : '';
   const blocks = [
     {
       title: 'Legacy (parser cũ)',
@@ -67,12 +78,12 @@ export function CompareView({ legacy, hybrid, neural }: Props) {
       lines: summarizeV2(hybrid.res),
     },
     {
-      title: `Track B Neural AI (HierSepCNN · ${neuralKb} KB INT8)`,
+      title: `Track B Neural AI (${neuralBackend} · ${neuralKb} KB INT8)`,
       accent: '#027A48',
       bg: '#ECFDF3',
       count: neural.res.passengers.length,
       ms: neural.ms,
-      note: `${neural.res.passengers.filter((p) => p.needsReview).length} khách cần kiểm tra · 0 từ điển, 0 if-else tên`,
+      note: `${neural.res.passengers.filter((p) => p.needsReview).length} khách cần kiểm tra · 0 từ điển, 0 if-else tên${nativeSuffix}`,
       lines: summarizeV2(neural.res),
     },
   ];

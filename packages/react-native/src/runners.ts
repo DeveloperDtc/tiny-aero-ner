@@ -85,6 +85,7 @@ export class PureTsRunner implements NerRunner {
       engine: this.engine,
       version: this.kernel?.version ?? PACKAGE_VERSION,
       modelFormat: 'PNR2',
+      format: 'PNR2',
       modelLoaded: this.isModelLoaded(),
       rawBytes: this.rawBytes,
       kernelStatus: this.kernel ? 'ready' : 'stub',

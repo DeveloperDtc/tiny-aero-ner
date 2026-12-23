@@ -1,11 +1,10 @@
 #pragma once
 
 #include "HybridTinyAeroNerSpec.hpp"
+#include "Pnr2Engine.hpp"
 
-#include <cstdint>
 #include <mutex>
 #include <string>
-#include <vector>
 
 namespace margelo::nitro::datacomvn_tinyaeroner {
 
@@ -15,10 +14,6 @@ namespace margelo::nitro::datacomvn_tinyaeroner {
  * Runs identically on iOS and Android via Nitro Modules JSI bindings.
  * Consumes the exact same `PNR2` INT8 binary (`model.pnr2`, ~132.7 KB) used by
  * the pure-TypeScript runtime (`PureTsRunner`) in Expo Go / Web / Node.
- *
- * TODO (post-Iter 5): Port the ~300-line `HierSepCNN_CRF` INT8 unpacker and
- * forward/Viterbi inference kernel from `src/neural/` into this class once
- * Iter 5 weights are frozen.
  */
 class HybridTinyAeroNer final : public HybridTinyAeroNerSpec {
 public:
@@ -35,11 +30,8 @@ private:
   static constexpr const char* ENGINE_VERSION = "0.1.0";
   static constexpr const char* MODEL_FORMAT = "PNR2";
 
-  static bool validatePnr2Header(const uint8_t* data, size_t size) noexcept;
-
   std::mutex _mutex;
-  std::vector<uint8_t> _weightsBytes;
-  bool _modelLoaded = false;
+  Pnr2Engine _engine;
 };
 
 } // namespace margelo::nitro::datacomvn_tinyaeroner
