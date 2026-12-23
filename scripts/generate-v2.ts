@@ -547,28 +547,29 @@ function buildSample(
   if (layoutMode === 'lto') {
     family = pick(rng, ['labeled_block_rev', 'table_csv_split', 'bracket_inline'] as const);
   } else if (layoutMode === 'dev_mixed') {
-    // Honest dev set mixing held-out layouts + realistic Zalo prose, negatives, column pastes, multi-message pastes
+    // Honest balanced dev set: held-out layouts + Zalo prose + negatives + column_paste + 10% multi_msg_paste
     const r = rng();
     if (r < 0.08) family = 'zero_pax_chat';
     else if (r < 0.12) family = 'contact_only';
     else if (r < 0.28) family = 'labeled_block_rev';
     else if (r < 0.42) family = 'table_csv_split';
-    else if (r < 0.54) family = 'bracket_inline';
-    else if (r < 0.68) family = 'inline_prose';
-    else if (r < 0.86) family = 'multi_msg_paste';
+    else if (r < 0.56) family = 'bracket_inline';
+    else if (r < 0.78) family = 'inline_prose';
+    else if (r < 0.88) family = 'multi_msg_paste';
     else family = 'column_paste';
   } else {
+    // Iter 5 balanced mix: 12% multi_msg_paste (down from 23% in Iter 4!) so single-line & prose stay sharp!
     const r = rng();
     if (r < 0.08) family = 'zero_pax_chat';
     else if (r < 0.12) family = 'contact_only';
     else if (r < 0.14) family = 'noisy_header_only';
-    else if (r < 0.27) family = 'single_line_delim';
-    else if (r < 0.44) family = 'inline_prose';
-    else if (r < 0.53) family = 'labeled_block';
-    else if (r < 0.59) family = 'table_tsv';
-    else if (r < 0.64) family = 'table_pipe';
-    else if (r < 0.70) family = 'table_split';
-    else if (r < 0.77) family = 'column_paste';
+    else if (r < 0.32) family = 'single_line_delim';
+    else if (r < 0.53) family = 'inline_prose';
+    else if (r < 0.64) family = 'labeled_block';
+    else if (r < 0.70) family = 'table_tsv';
+    else if (r < 0.75) family = 'table_pipe';
+    else if (r < 0.82) family = 'table_split';
+    else if (r < 0.88) family = 'column_paste';
     else family = 'multi_msg_paste';
   }
 
@@ -589,6 +590,10 @@ function buildSample(
       `Xuất hóa đơn công ty TNHH Sao Việt, MST 0109283746, email kt@saoviet.vn`,
       `Vé trẻ em dưới 2 tuổi có phải mua thêm ghế ngồi không bạn`,
       `Lúc ${genTime(rng)} còn chỗ chuyến ${genRoute(rng)} không shop`,
+      `Hoàn vé hoặc đổi giờ bay chuyến ${genRoute(rng)} mất phí bao nhiêu ạ?`,
+      `Đã chuyển cọc vào STK ${String(100000 + Math.floor(rng() * 899999))}${String(100000 + Math.floor(rng() * 899999))}, tổng tiền 4.200.000đ, mã giao dịch #884422`,
+      `Kiểm tra giúp trạng thái PNR 8H7K2M chuyến ${genRoute(rng)} ngày ${genDateStr(rng, 2026, 2026)}`,
+      `Hóa đơn điện tử MST cá nhân ${String(100000 + Math.floor(rng() * 899999))}${String(100000 + Math.floor(rng() * 899999))}, gửi về mail kế toán nhé`,
     ];
     tb.add(applyTextStyle(pick(rng, msgs), style));
     for (const m of tb.text.matchAll(/\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[A-Z]{3}\d{2,4}\b/gi)) {
@@ -672,7 +677,36 @@ function buildSample(
         tb.add(sep);
         addDistractorDate(rng, tb, style, chance(rng, 0.5));
       }
+      // Structural distillation (Iter 5): trailing order/price/seat/phone/bank/MST distractors next to real CCCDs (`O`)!
+      if (chance(rng, 0.16)) {
+        const dTail = pick(rng, [
+          ` ma don #${100000 + Math.floor(rng() * 899999)}`,
+          ` gia ${(1 + Math.floor(rng() * 4))}${pad2(Math.floor(rng() * 99))}0000d`,
+          ` ${20 + Math.floor(rng() * 45)} tuoi ghe ${1 + Math.floor(rng() * 35)}A`,
+          ` 84${pick(rng, ['90', '91', '98', '97'])}${String(1000000 + Math.floor(rng() * 8999999))}`,
+          ` tien ve 1.850.000`,
+          ` STK ${String(100000 + Math.floor(rng() * 899999))}${String(100000 + Math.floor(rng() * 899999))}`,
+          ` MST ${String(100000 + Math.floor(rng() * 899999))}${String(100000 + Math.floor(rng() * 899999))}`,
+          ` ma PNR ${pick(rng, ['7Q9X2K', '4M8P2V', '9B3T6L'])}`,
+        ]);
+        tb.add(applyTextStyle(dTail, style));
+      }
       if (chance(rng, 0.10)) tb.add(` ${genTime(rng)}`);
+    }
+    // Structural distillation (Iter 5): occasional dot-separated compact passenger lines (`VU.THI.HUONG.MRS.18.05.1984.034184210666`)
+    if (chance(rng, 0.06)) {
+      tb.add('\n');
+      const dName = applyTextStyle(genName(rng, nameSplit), 'upper_noacc').replace(/\s+/g, '.');
+      const dTitle = pick(rng, TITLES.filter(x => ['MR', 'MS', 'MRS', 'MSTR', 'MISS'].includes(x.text)));
+      const dDob = `${pad2(1 + Math.floor(rng() * 28))}.${pad2(1 + Math.floor(rng() * 12))}.${1965 + Math.floor(rng() * 40)}`;
+      const dDoc = genDocStr(rng);
+      tb.addSpan(dName, 'NAME', nPax);
+      tb.add('.');
+      tb.addSpan(dTitle.text, 'TITLE', nPax, { titleGender: dTitle.gender, titleType: dTitle.type });
+      tb.add('.');
+      tb.addSpan(dDob, 'DOB', nPax);
+      tb.add('.');
+      tb.addSpan(dDoc, 'DOC', nPax);
     }
     addOptionalContactFooter(rng, tb, nameSplit, style);
   } else if (family === 'inline_prose') {

@@ -218,10 +218,33 @@ Nhằm phản ánh đúng hành vi thực tế của đại lý (copy 3–7 bong
 | | Iter 4 *(ablation)* | `57.71%` | `64.00%` | **`80.52%`** | `76.77%` | `18.69%` | **`0 / 0`** | **`83`** | `79.4%` |
 
 **Quan sát khoa học & quyết định giữ checkpoint:**
-- **Iter 3** thắng **`v0.5 hybrid` có ý nghĩa thống kê (`CI_lo > 0`) trên cả 3 bộ mù mới:**
-  - `multi_msg_paste`: **`+22.97 pp`** (`95% CI: [+16.20, +30.14]`)
-  - `opus_hard_cases`: **`+12.35 pp`** (`95% CI: [+2.20, +23.30]`)
-  - `neon_hard_cases`: **`+12.57 pp`** (`95% CI: [+0.57, +25.71]`)
-  - Giữ **`Hall = 0, Swaps = 0` trên toàn bộ `1,762` khách** (trong khi `v0.5 hybrid` dính `2` lỗi tráo khách trên `opus` & `neon`).
-- **Iter 4** chứng minh học header đa tin Zalo giúp `multi_msg_paste` nhảy vọt (`PEM 74.79% → 79.83%`, **`Ph 110 → 20` (-82%)**, `FAR 10.29% → 4.21%`), **nhưng** do tỷ lệ `multi_msg_paste` quá cao (`23%`) làm loãng `single_line_delim`/`inline_prose` và `dev_lno_lto` dừng sớm ở EP 03/8 nên `sealed_v1` tụt `-5.01 pp` (`CI [-10.87, -1.89]`).
-- **Quyết định chuẩn nghiên cứu:** Giữ **Iter 3** làm `src/neural/weights.generated.ts` được ship trên `main` (thắng **5/6** bộ benchmark). **Iter 5** tiếp theo nên trộn tỷ lệ cân bằng (`10–12%` `multi_msg_paste` + `single_line_delim`/`inline_prose` đầy đủ + bỏ early pick EP 03/8 hoặc train 10–12 epochs + tách rõ `distill_train` / `distill_sealed` nếu dùng case từ Opus/Neon để train!).
+- **Iter 3** (`0a27e72`): `PEM` trung bình cao nhất trên `sealed_v1`/`sealed_v2` (`64.22%` / `56.80%`), nhưng vẫn dính **`391` khách ảo** trên 6 bộ (`110` trên `multi_msg_paste`, `151` trên `opus_hard_cases`, `85` trên `neon_hard_cases`).
+- **Iter 4** (23% `multi_msg_paste`, dừng EP 03/8): chứng minh học header đa tin Zalo giúp `multi_msg_paste` nhảy vọt (`PEM 79.83%`, `Ph 110 → 20`), nhưng loãng phân phối làm `sealed_v1` tụt `-5.01 pp`.
+
+### 7.2. Iteration 5 (`seed 7`, `11.8%` `multi_msg_paste` + chưng cất *loại lỗi cấu trúc*, giữ mù 100% cả 160 case Opus/Neon)
+
+**Thay đổi so với Iter 4 (`overlaps: 0` trên cả 4 bộ `test_neon`, `multi_msg_paste`, `opus_hard_cases`, `neon_hard_cases`):**
+- Cân bằng lại tỷ lệ trộn: `multi_msg_paste 23% → 11.8%` (`dev_lno_lto`: `10%`), tăng `inline_prose` (`21.2%`), `single_line_delim` (`17.9%`), `labeled_block` (`11.3%`).
+- Chưng cất *loại lỗi cấu trúc* (không chép câu/tên đề thi): nhiễu `STK`/`MST`/`mã đơn`/`PNR`/`giá ...d`/`8490...`/`40 tuoi ghe 12A`, dòng nén dấu chấm (`VU.THI.HUONG.MRS...`), mở rộng `zero_pax_chat` (hoàn/đổi vé, cọc STK, check PNR, MST cá nhân), và guard xác định `hasNonDocNumberCueBefore` trong `src/neural/decode.ts` (tránh từ `ck` vì nghĩa *chồng*).
+- **Kết quả (`132.7 KB` INT8, parity 3 heads `100.000%`: BIO `2,753/2,753`, Title `114/114`, Link `282/282`, FP32↔INT8 `99.833%`):**
+
+| Bộ benchmark (`msgs / pax`) | Engine | **PEM** | **ValPEM** | **DEM** | **Count** | **Cov** | **FAR** | **Hall / Swaps** | **Ph** |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`test_neon`** (`100 / 191`) | `v0.5 hybrid` | `71.20%` | **`80.63%`** | `93.24%` | `87.00%` | `88.55%` | `5.06%` | `0 / 0` | `16` |
+| | **Iter 5** *(ship)* | **`73.30%`** | `79.58%` | **`95.95%`** | **`95.00%`** | **`89.41%`** | **`2.82%`** | **`0 / 0`** | **`2`** |
+| | `hyb+guard` | `59.16%` | `80.63%` | `91.22%` | `87.00%` | `84.31%` | **`0.45%`** *(4/880)* | **`0 / 0`** | `16` |
+| **`sealed_v2`** (`300 / 450`) | `v0.5 hybrid` | **`61.56%`** | **`82.00%`** | **`86.59%`** | `90.00%` | **`79.51%`** | `4.47%` | `0 / 0` | `43` |
+| | **Iter 5** *(ship)* | `57.11%` | `79.56%` | `82.93%` | **`93.67%`** | `75.66%` | **`2.89%`** | **`0 / 0`** | **`8`** |
+| **`sealed_v1`** (`300 / 419`) | `v0.5 hybrid` | **`58.00%`** | **`91.17%`** | **`93.92%`** | **`96.67%`** | **`81.42%`** | **`1.28%`** | `0 / 0` | **`7`** |
+| | **Iter 5** *(ship)* | `52.98%` | `79.71%` | `84.19%` | `92.67%` | `77.07%` | `2.43%` | **`0 / 0`** | `11` |
+| **`multi_msg_paste`** (`120 / 357`) | `v0.5 hybrid` | `51.82%` | `70.87%` | `77.00%` | `79.17%` | `74.41%` | `9.80%` | `0 / 0` | `60` |
+| | **Iter 5** *(ship)* | **`72.55%`** | **`75.07%`** | **`88.00%`** | **`98.33%`** | **`91.81%`** | **`2.36%`** | **`0 / 0`** | **`0`!!** |
+| **`opus_hard_cases`** (`80 / 170`) | `v0.5 hybrid` | `41.18%` | **`61.76%`** | `61.84%` | `36.25%` | `57.35%` | `27.72%` | `0 /` **`1`** | `153` |
+| | **Iter 5** *(ship)* | **`46.47%`** | `55.29%` | **`75.66%`** | **`53.75%`** | **`74.20%`** | **`19.06%`** | **`0 / 0`** | **`73`** |
+| **`neon_hard_cases`** (`80 / 175`) | `v0.5 hybrid` | `48.57%` | `70.29%` | `66.88%` | `42.50%` | `63.31%` | `23.77%` | `0 /` **`1`** | `133` |
+| | **Iter 5** *(ship)* | **`67.43%`** | **`72.00%`** | **`85.71%`** | **`77.50%`** | **`81.46%`** | **`8.72%`** | **`0 / 0`** | **`24`** |
+
+**Điểm đột phá của Iter 5 (quyết định ship làm `models/hiersepcnn-v1` / `src/neural/weights.generated.ts`):**
+- **Tổng khách ảo `Ph` trên cả `980` tin (`1,762` khách):** `v0.5 hybrid`: **`412`** (`2` tráo khách) → Iter 3: **`391`** → **Iter 5: `118` (-71%!)**, riêng **`multi_msg_paste` đạt `Ph = 0` (`Count = 98.33%`)** và **`test_neon` đạt `Ph = 2` (`Count = 95.00%`, `DEM = 95.95%`, `FAR = 2.82%`)**!
+- **Thắng có ý nghĩa thống kê (`CI_lo > 0`) trên bộ mù siêu khó:** `multi_msg_paste` **`+20.73 pp`** (`[+14.25, +27.81]`), `neon_hard_cases` **`+18.86 pp`** (`[+6.21, +31.76]`, `FAR -15.05 pp`!).
+- **`hyb+guard` (Rule v0.5 × Neural Iter 5):** giảm `FAR` xuống **`0.45%` (`4/880`)** trên `test_neon`, **`0.30%` (`5/1,651`)** trên `sealed_v1`, **`1.26%` (`19/1,506`)** trên `multi_msg_paste`, **`4.13%` (`25/606`)** trên `neon_hard_cases`!

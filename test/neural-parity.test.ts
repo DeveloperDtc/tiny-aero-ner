@@ -153,5 +153,12 @@ describe('Track B HierSepCNN_CRF INT8 pure-TS runtime & full 3-head parity', () 
     const dt = performance.now() - t0;
     assert.ok(bigRes.passengers.length >= 50, `Expected >=50 pax, got ${bigRes.passengers.length}`);
     assert.ok(dt < 3000, `Large paste took too long: ${dt.toFixed(0)} ms`);
+
+    // Bank account / MST guard: 12-digit STK/MST must NEVER be accepted as passenger CCCD
+    const bankRes = parsePassengersNeural('Chị Trần Thị Hoa 15/03/1995 STK 007100123456', {
+      flightDate: '2026-08-20',
+      today: '2026-01-10',
+    });
+    assert.equal(bankRes.passengers[0]?.data.documentCode, undefined);
   });
 });

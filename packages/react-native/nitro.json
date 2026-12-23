@@ -1,0 +1,19 @@
+{
+  "cxxNamespace": ["datacomvn_tinyaeroner"],
+  "ios": {
+    "iosModuleName": "DatacomvnTinyAeroNer"
+  },
+  "android": {
+    "androidNamespace": ["datacomvn", "tinyaeroner"],
+    "androidCxxLibName": "datacomvn_tinyaeroner"
+  },
+  "autolinking": {
+    "TinyAeroNer": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "HybridTinyAeroNer"
+      }
+    }
+  },
+  "ignorePaths": ["node_modules"]
+}

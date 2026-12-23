@@ -1,0 +1,142 @@
+{
+  "name": "@datacomvn/tiny-aero-ner",
+  "version": "0.1.0",
+  "description": "Offline AI passenger extraction library for Vietnamese airline apps (chat, multi-message pastes, Excel, and future batch CCCD/passport OCR) — pure-TS + Nitro C++.",
+  "main": "./lib/module/index.js",
+  "types": "./lib/typescript/src/index.d.ts",
+  "exports": {
+    ".": {
+      "datacomvn-tiny-aero-ner-source": "./src/index.tsx",
+      "types": "./lib/typescript/src/index.d.ts",
+      "default": "./lib/module/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "lib",
+    "android",
+    "ios",
+    "cpp",
+    "nitrogen",
+    "nitro.json",
+    "*.podspec",
+    "Package.swift",
+    "react-native.config.js",
+    "!ios/build",
+    "!android/build",
+    "!android/gradle",
+    "!android/gradlew",
+    "!android/gradlew.bat",
+    "!android/local.properties",
+    "!**/__tests__",
+    "!**/__fixtures__",
+    "!**/__mocks__",
+    "!**/.*"
+  ],
+  "scripts": {
+    "example": "yarn workspace @datacomvn/tiny-aero-ner-example",
+    "clean": "del-cli lib",
+    "prepare": "bob build",
+    "nitrogen": "nitrogen",
+    "typecheck": "tsc",
+    "lint": "eslint \"**/*.{js,ts,tsx}\"",
+    "publish": "npm publish --access public"
+  },
+  "keywords": [
+    "react-native",
+    "nitro-modules",
+    "ios",
+    "android",
+    "ner",
+    "aviation",
+    "vietnamese",
+    "offline-ai",
+    "datacomvn",
+    "datacom-vietnam"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DeveloperDtc/tiny-aero-ner.git",
+    "directory": "packages/react-native"
+  },
+  "author": "duongnv <duongnv@datacom.vn> (https://github.com/DeveloperDtc)",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/DeveloperDtc/tiny-aero-ner/issues"
+  },
+  "homepage": "https://github.com/DeveloperDtc/tiny-aero-ner#readme",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/"
+  },
+  "devDependencies": {
+    "@eslint/compat": "^2.1.1",
+    "@eslint/eslintrc": "^3.3.7",
+    "@eslint/js": "^9.39.5",
+    "@react-native/babel-preset": "0.89.1",
+    "@react-native/eslint-config": "0.89.1",
+    "@types/react": "^19.2.0",
+    "del-cli": "^8.0.1",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-ft-flow": "^3.0.11",
+    "eslint-plugin-prettier": "^5.5.7",
+    "nitrogen": "^0.37.2",
+    "prettier": "^3.9.10",
+    "react": "19.3.0",
+    "react-native": "0.89.1",
+    "react-native-builder-bob": "^0.44.2",
+    "react-native-nitro-modules": "^0.37.2",
+    "turbo": "^2.11.10",
+    "typescript": "^6.0.3"
+  },
+  "peerDependencies": {
+    "react": "*",
+    "react-native": "*",
+    "react-native-nitro-modules": "^0.37.2"
+  },
+  "workspaces": [
+    "example"
+  ],
+  "packageManager": "yarn@4.18.1",
+  "react-native-builder-bob": {
+    "source": "src",
+    "output": "lib",
+    "targets": [
+      [
+        "custom",
+        {
+          "script": "nitrogen",
+          "clean": "nitrogen/"
+        }
+      ],
+      [
+        "module",
+        {
+          "esm": true
+        }
+      ],
+      [
+        "typescript",
+        {
+          "project": "tsconfig.build.json"
+        }
+      ]
+    ]
+  },
+  "prettier": {
+    "quoteProps": "consistent",
+    "singleQuote": true,
+    "tabWidth": 2,
+    "trailingComma": "es5",
+    "useTabs": false
+  },
+  "create-react-native-library": {
+    "type": "nitro-module",
+    "languages": "kotlin-swift",
+    "tools": [
+      "eslint"
+    ],
+    "version": "0.65.0"
+  }
+}

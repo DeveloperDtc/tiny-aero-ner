@@ -53,7 +53,7 @@ const safeRes = applyDisagreementGuard(ruleRes, aiRes);
 
 ## 4. Thử nhanh trên App Demo & Chạy benchmark
 
-- **App Demo Expo:** `cd demo && npx expo start` → mở app → bấm tab **`Neural AI`** hoặc **`So sánh`** (có sẵn 2 preset mới: **`Paste nhiều tin Zalo`** và **`Gộp chat + bảng + GDS`**; mô hình `133 KB` chỉ được nạp khi bạn bấm vào 2 tab này, gõ phím debounce `150 ms`).
+- **App Example (`@datacomvn/tiny-aero-ner`):** `cd packages/react-native && yarn example web` (hoặc `yarn example start` / `ios` / `android` cho dev build Nitro Module) → mở app → bấm tab **`Neural AI`** hoặc **`So sánh`** (có sẵn 2 preset mới: **`Paste nhiều tin Zalo`** và **`Gộp chat + bảng + GDS`**; mô hình `133 KB` chỉ được nạp khi bạn bấm vào 2 tab này, gõ phím debounce `150 ms`).
 - **Xem số liệu mới nhất ngay trên terminal (tổng `980` mẫu / `1,762` khách):**
 
 ```bash

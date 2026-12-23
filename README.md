@@ -1,4 +1,4 @@
-# PassengerNER (`v0.5`)
+# tiny-aero-ner (`PassengerNER` v0.5 + Track B Iter 5)
 
 Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100% offline, chi phí API bằng 0, chạy bằng TypeScript thuần** (tương thích hoàn toàn Hermes và cập nhật nóng RevoPush OTA) cho ứng dụng đặt vé máy bay **LBA**.
 
@@ -71,5 +71,5 @@ npm run typecheck                                        # Kiểm tra TypeScript
 TZ=UTC npm test && TZ=America/New_York npm test          # Chạy 45 unit/regression/parity tests trên 2 múi giờ
 npm run eval -- --set data/realistic/test_neon.jsonl --compare --slices  # Đánh giá benchmark chuẩn
 npm run bench && npm run check:hermes                    # Đo độ trễ & kiểm tra biên dịch Hermes
-cd demo && npx expo start                                # Mở app demo Expo SDK 58 (quét QR bằng Expo Go)
+cd packages/react-native && yarn example start             # Mở app mẫu Expo + Nitro Module (hoặc yarn example web)
 ```

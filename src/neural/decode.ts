@@ -93,6 +93,22 @@ function hasNonDobDateCueBefore(tokens: readonly Token[], tStart: number): boole
   return /\b(?:ngay cap|cap ngay|doi|issued|ngay het han|het han|exp|expiry|hsd|han su dung)\b/.test(ctx);
 }
 
+/** Deterministic domain guard: never accept bank account / tax code / order / customer IDs as passenger CCCD/Passport! */
+function hasNonDocNumberCueBefore(tokens: readonly Token[], tStart: number): boolean {
+  const lo = Math.max(0, tStart - 4);
+  const parts: string[] = [];
+  for (let i = lo; i < tStart; i++) {
+    const tk = tokens[i];
+    if (tk.kind === 'nl' || tk.kind === 'blank_nl') {
+      parts.length = 0;
+      continue;
+    }
+    if (tk.kind === 'word') parts.push(tk.fold);
+  }
+  const ctx = parts.join(' ');
+  return /\b(?:stk|so tai khoan|tai khoan|mst|ma so thue|ma don|ma kh|ma khach|pnr|ma dat cho|ma giao dich|chuyen khoan|vietcombank|techcombank|bidv|agribank|acb|mbbank|vpbank|tpbank|sacombank)\b/.test(ctx);
+}
+
 function isAmbiguousChildTitle(tokens: readonly Token[], sp: NeuralSpan): boolean {
   if (sp.tEnd - sp.tStart !== 1) return false;
   const f = tokens[sp.tStart].fold;
@@ -280,6 +296,10 @@ function parseSingleChunkNeural(
         dobSpansAll.push(lk.attrSpan);
       }
     } else if (lk.attrKind === 2) {
+      if (hasNonDocNumberCueBefore(tokens, lk.attrSpan.tStart)) {
+        unassigned.push({ text, span: rSpan, kind: 'noise' });
+        continue;
+      }
       const parsed = parseNeuralDocSpan(
         text,
         hasPassportCueBefore(tokens, lk.attrSpan.tStart, rawLower),
