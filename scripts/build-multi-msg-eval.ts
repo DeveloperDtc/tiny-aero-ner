@@ -268,8 +268,8 @@ function buildComposite(rng: () => number, idx: number): DatasetRecord {
     const p1 = makePax(rng, 'ADT', 'vn', true); p1.gender = 'M';
     const p2 = makePax(rng, 'ADT', 'vn', true); p2.gender = 'F';
     const p3 = makePax(rng, 'CHD', 'vn', false);
-    p1.docCode = makeDoc(rng, 'M', Number(p1.dob.slice(0, 4)), false).docCode;
-    p2.docCode = makeDoc(rng, 'F', Number(p2.dob.slice(0, 4)), false).docCode;
+    Object.assign(p1, makeDoc(rng, 'M', Number(p1.dob.slice(0, 4)), false));
+    Object.assign(p2, makeDoc(rng, 'F', Number(p2.dob.slice(0, 4)), false));
     const h = nextTime();
     parts.push(`${h}Đặt giúp gia đình bay SGN-CXR 20/08/2026`);
     parts.push(`${nextTime()}ck ${p1.rawName}, nam, ${p1.dobDisplay}, ${p1.docLabel} ${p1.docCode}`);

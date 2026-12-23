@@ -71,8 +71,23 @@ export function applyDisagreementGuard(
     for (const k of CHECK_FIELDS) {
       if (!fieldsToCheck.has(k)) continue;
       const fa = pa.fields[k];
-      if (fa.status !== 'accepted') continue;
       const bVal = pb ? (pb.fields[k].value ?? pb.data[k]) : undefined;
+      if (fa.status === 'missing') {
+        if (bVal !== undefined) {
+          const updated: FieldResult<never> = {
+            ...(fa as FieldResult<never>),
+            status: 'review',
+            reasons: [...new Set([...fa.reasons, 'LOW_CONFIDENCE' as ReasonCode])],
+            alternatives: [bVal as never],
+          };
+          (newFields as unknown as Record<string, unknown>)[k] = updated;
+          paxWarnings.add('LOW_CONFIDENCE');
+          globalWarnings.add('LOW_CONFIDENCE');
+          needsReview = true;
+        }
+        continue;
+      }
+      if (fa.status !== 'accepted') continue;
       if (bVal !== fa.value) {
         const updated: FieldResult<never> = {
           ...(fa as FieldResult<never>),

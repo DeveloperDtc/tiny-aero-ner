@@ -40,6 +40,7 @@ const TAU_BIO_ACCEPT = 0.72;
 const TAU_TITLE_ATTR = 0.80; // Consensus safety clamp: never hallucinate gender for Bé/INF
 const TAU_LINK_ACCEPT = 0.60;
 const MAX_CHUNK_TOKENS = 256; // Matches `dataset.py` training window; keeps worst-case runtime linear!
+const HARD_MAX_TOKENS = 512; // Matches `Pnr2Engine::MAX_SEQ_TOKENS` so C++ Nitro never rejects a chunk!
 
 function missingField<T>(): FieldResult<T> {
   return { status: 'missing', reasons: [] };
@@ -110,9 +111,16 @@ function hasNonDocNumberCueBefore(tokens: readonly Token[], tStart: number): boo
 }
 
 function isAmbiguousChildTitle(tokens: readonly Token[], sp: NeuralSpan): boolean {
-  if (sp.tEnd - sp.tStart !== 1) return false;
-  const f = tokens[sp.tStart].fold;
-  return f === 'mstr' || f === 'miss';
+  const len = sp.tEnd - sp.tStart;
+  if (len === 1) {
+    const f = tokens[sp.tStart].fold;
+    return f === 'mstr' || f === 'miss' || f === 'be';
+  }
+  if (len === 2 && tokens[sp.tStart].fold === 'be') {
+    const f2 = tokens[sp.tStart + 1].fold;
+    return f2 === 'trai' || f2 === 'gai';
+  }
+  return false;
 }
 
 function shiftSpan(sp: Span | undefined, off: number): Span | undefined {
@@ -139,34 +147,52 @@ function shiftPassengerSpan(p: PassengerResult, off: number): PassengerResult {
 }
 
 /**
- * Split oversized inputs (>256 tokens) on blank-line or newline boundaries so latency & memory
- * remain strictly O(T) even on huge 1,500-passenger pastes!
+ * Split oversized inputs on blank-line or newline boundaries using real `tokenize()` counts
+ * so every chunk stays strictly within `HARD_MAX_TOKENS` (matching `Pnr2Engine::MAX_SEQ_TOKENS`).
  */
 function splitRawIntoChunks(rawInput: string): Array<{ text: string; startOffset: number }> {
   const chunks: Array<{ text: string; startOffset: number }> = [];
+  const pushPiece = (start: number, end: number) => {
+    const slice = rawInput.slice(start, end);
+    if (!slice.trim()) return;
+    const toks = tokenize(slice).tokens;
+    if (toks.length <= HARD_MAX_TOKENS) {
+      chunks.push({ text: slice, startOffset: start });
+      return;
+    }
+    // Single line exceeds HARD_MAX_TOKENS (e.g. giant minified paste) -> split at real token offsets.
+    let segStart = start;
+    for (let i = MAX_CHUNK_TOKENS; i < toks.length; i += MAX_CHUNK_TOKENS) {
+      const splitAt = start + toks[i].start;
+      const part = rawInput.slice(segStart, splitAt);
+      if (part.trim()) chunks.push({ text: part, startOffset: segStart });
+      segStart = splitAt;
+    }
+    const last = rawInput.slice(segStart, end);
+    if (last.trim()) chunks.push({ text: last, startOffset: segStart });
+  };
+
   const lines = rawInput.split(/(\r?\n)/);
   let curStart = 0;
   let curEnd = 0;
-  let curTokApprox = 0;
+  let curToks = 0;
   let offset = 0;
 
   for (let i = 0; i < lines.length; i += 2) {
     const lineText = lines[i];
     const delim = lines[i + 1] ?? '';
     const pieceLen = lineText.length + delim.length;
-    const estToks = Math.max(1, lineText.trim().split(/\s+/).length + 2);
-    if (curTokApprox > 0 && curTokApprox + estToks > MAX_CHUNK_TOKENS) {
-      const slice = rawInput.slice(curStart, curEnd);
-      if (slice.trim()) chunks.push({ text: slice, startOffset: curStart });
+    const lineToks = lineText.trim() ? tokenize(lineText).tokens.length + 1 : 1;
+    if (curToks > 0 && curToks + lineToks > MAX_CHUNK_TOKENS) {
+      pushPiece(curStart, curEnd);
       curStart = offset;
-      curTokApprox = 0;
+      curToks = 0;
     }
     curEnd = offset + pieceLen;
-    curTokApprox += estToks;
+    curToks += lineToks;
     offset += pieceLen;
   }
-  const tail = rawInput.slice(curStart, curEnd);
-  if (tail.trim()) chunks.push({ text: tail, startOffset: curStart });
+  pushPiece(curStart, curEnd);
   return chunks;
 }
 
@@ -266,8 +292,10 @@ function parseSingleChunkNeural(
     nameEntries.push({ origIdx: i, span: ns, parsed, rawSpan: rSpan });
   }
 
+  const dateOtherSpans: NeuralSpan[] = [];
   for (const sp of pred.spans) {
     if (sp.label === 'DATE_OTHER') {
+      dateOtherSpans.push(sp);
       const rSpan: Span = [tokens[sp.tStart].start, tokens[sp.tEnd - 1].end];
       unassigned.push({ text: norm.raw.slice(rSpan[0], rSpan[1]), span: rSpan, kind: 'date_non_dob' });
     } else if (sp.label === 'CONTACT_NAME') {
@@ -341,7 +369,7 @@ function parseSingleChunkNeural(
 
   const paxDrafts = nameEntries.map(ne => ({
     nameEntry: ne,
-    titles: [] as Array<{ span: NeuralSpan; conf: number; attrIdx: number; linkConf: number }>,
+    titles: [] as Array<{ span: NeuralSpan; conf: number; attrIdx: number; linkConf: number; sameLine: boolean }>,
     dob: null as null | { cand: ParsedDobCand; linkConf: number },
     doc: null as null | { cand: ParsedDocCand; linkConf: number },
     invalidDobReasons: [] as ReasonCode[],
@@ -371,16 +399,22 @@ function parseSingleChunkNeural(
     const attrLine = tokens[lk.attrSpan.tStart].lineIdx;
     let fi: number | undefined;
     let linkConf = lk.conf;
+    let sameLine = false;
     if (!isColumnPaste && namesPerLine.get(attrLine) === 1) {
       fi = nameIdxByLine.get(attrLine);
       linkConf = Math.max(lk.conf, 0.85);
+      sameLine = true;
     } else {
       fi = lk.targetNameIdx >= 0 ? origToFilteredName.get(lk.targetNameIdx) : undefined;
+      if (fi !== undefined) {
+        sameLine = attrLine === tokens[nameEntries[fi].span.tStart].lineIdx;
+        if (!isColumnPaste && !sameLine && lk.conf < TAU_LINK_ACCEPT) continue;
+      }
     }
     if (fi === undefined) continue;
     const attrIdx = titleSpans.findIndex(ts => ts.tStart === lk.attrSpan.tStart);
     if (attrIdx >= 0) {
-      paxDrafts[fi].titles.push({ span: lk.attrSpan, conf: lk.attrSpan.confidence, attrIdx, linkConf });
+      paxDrafts[fi].titles.push({ span: lk.attrSpan, conf: lk.attrSpan.confidence, attrIdx, linkConf, sameLine });
     }
   }
 
@@ -458,7 +492,7 @@ function parseSingleChunkNeural(
     if (parsedName.surname) fields.surname = { status: nStatus, value: parsedName.surname, source: 'crf', confidence: d.nameEntry.span.confidence, span: d.nameEntry.rawSpan, reasons: nReasons };
     if (parsedName.givenName) fields.givenName = { status: nStatus, value: parsedName.givenName, source: 'crf', confidence: d.nameEntry.span.confidence, span: d.nameEntry.rawSpan, reasons: nReasons };
 
-    // 2. DOB (already validated before linking!)
+    // 2. DOB (already validated before linking; fallback to single uncued past date on unique same line as review-only!)
     let resolvedDob: string | undefined;
     if (d.dob) {
       const dsRaw = d.dob.cand.rawSpan;
@@ -478,31 +512,81 @@ function parseSingleChunkNeural(
       };
     } else if (d.invalidDobReasons.length > 0) {
       fields.birthday = { status: 'review', reasons: [...new Set(d.invalidDobReasons)] };
+    } else {
+      const nameLine = tokens[d.nameEntry.span.tStart].lineIdx;
+      if (!isColumnPaste && namesPerLine.get(nameLine) === 1) {
+        const sameLineCands = dateOtherSpans
+          .filter(sp => tokens[sp.tStart].lineIdx === nameLine && !hasNonDobDateCueBefore(tokens, sp.tStart))
+          .map(sp => {
+            const rs = rawSpan(sp);
+            const parsed = parseNeuralDateSpan(norm.raw.slice(rs[0], rs[1]), todayIso, { hasNonDobCue: false });
+            return { sp, rs, parsed };
+          })
+          .filter(x => !!x.parsed.iso);
+        if (sameLineCands.length === 1) {
+          const hit = sameLineCands[0];
+          expand(hit.rs);
+          resolvedDob = hit.parsed.iso!;
+          fields.birthday = {
+            status: 'review',
+            value: resolvedDob,
+            source: 'crf',
+            confidence: 0.55,
+            span: hit.rs,
+            reasons: [...new Set([...hit.parsed.reasons, 'LOW_CONFIDENCE' as ReasonCode])],
+          };
+          const ui = unassigned.findIndex(u => u.kind === 'date_non_dob' && u.span[0] === hit.rs[0] && u.span[1] === hit.rs[1]);
+          if (ui >= 0) unassigned.splice(ui, 1);
+        }
+      }
     }
 
-    // 3. TITLE attrs (Head 2 with TAU_TITLE_ATTR safety clamp)
+    // 3. TITLE attrs (prefer same-line titles over cross-line links; flag conflicting genders as review!)
     let titleGender: GenderCode | undefined;
     let titleGenderConf = 0;
     let titleGenderSpan: Span | undefined;
+    let titleGenderConflict = false;
     let titleType: PaxTypeCode | undefined;
     let titleTypeConf = 0;
     let titleTypeSpan: Span | undefined;
     let hasLegacyAmbiguousChild = false;
-    for (const ts of d.titles) {
-      const tsRaw = rawSpan(ts.span);
-      expand(tsRaw);
-      const attr = pred.titleAttrs[ts.attrIdx];
-      if (attr.gender > 0 && attr.genderConf >= TAU_TITLE_ATTR && !titleGender) {
-        titleGender = TITLE_GENDER_LABELS[attr.gender] as GenderCode;
-        titleGenderConf = Math.min(attr.genderConf, ts.linkConf);
-        titleGenderSpan = tsRaw;
-      }
-      if (attr.type > 0 && attr.typeConf >= TAU_TITLE_ATTR && !titleType) {
-        titleType = TITLE_TYPE_LABELS[attr.type] as PaxTypeCode;
-        titleTypeConf = Math.min(attr.typeConf, ts.linkConf);
-        titleTypeSpan = tsRaw;
-        if (isAmbiguousChildTitle(tokens, ts.span)) hasLegacyAmbiguousChild = true;
-      }
+    for (const ts of d.titles) expand(rawSpan(ts.span));
+
+    const sameLineTitles = d.titles.filter(ts => ts.sameLine);
+    const activeGenderPool = sameLineTitles.some(ts => {
+      const a = pred.titleAttrs[ts.attrIdx];
+      return a.gender > 0 && a.genderConf >= TAU_TITLE_ATTR;
+    })
+      ? sameLineTitles
+      : d.titles;
+    const genderCands = activeGenderPool
+      .map(ts => ({ ts, attr: pred.titleAttrs[ts.attrIdx] }))
+      .filter(x => x.attr.gender > 0 && x.attr.genderConf >= TAU_TITLE_ATTR)
+      .sort((a, b) => b.ts.linkConf - a.ts.linkConf || b.attr.genderConf - a.attr.genderConf);
+    if (genderCands.length > 0) {
+      const top = genderCands[0];
+      titleGender = TITLE_GENDER_LABELS[top.attr.gender] as GenderCode;
+      titleGenderConf = Math.min(top.attr.genderConf, top.ts.linkConf);
+      titleGenderSpan = rawSpan(top.ts.span);
+      titleGenderConflict = genderCands.some(c => (TITLE_GENDER_LABELS[c.attr.gender] as GenderCode) !== titleGender);
+    }
+
+    const activeTypePool = sameLineTitles.some(ts => {
+      const a = pred.titleAttrs[ts.attrIdx];
+      return a.type > 0 && a.typeConf >= TAU_TITLE_ATTR;
+    })
+      ? sameLineTitles
+      : d.titles;
+    const typeCands = activeTypePool
+      .map(ts => ({ ts, attr: pred.titleAttrs[ts.attrIdx] }))
+      .filter(x => x.attr.type > 0 && x.attr.typeConf >= TAU_TITLE_ATTR)
+      .sort((a, b) => b.ts.linkConf - a.ts.linkConf || b.attr.typeConf - a.attr.typeConf);
+    if (typeCands.length > 0) {
+      const top = typeCands[0];
+      titleType = TITLE_TYPE_LABELS[top.attr.type] as PaxTypeCode;
+      titleTypeConf = Math.min(top.attr.typeConf, top.ts.linkConf);
+      titleTypeSpan = rawSpan(top.ts.span);
+      if (isAmbiguousChildTitle(tokens, top.ts.span)) hasLegacyAmbiguousChild = true;
     }
 
     // 4. Document + CCCD cross-checks
@@ -550,7 +634,7 @@ function parseSingleChunkNeural(
     if (titleGender) {
       const gReasons: ReasonCode[] = [];
       if (isColumnPaste) gReasons.push('COLUMN_PASTE_REVIEW');
-      if (titleGenderConf < TAU_LINK_ACCEPT) gReasons.push('LOW_CONFIDENCE');
+      if (titleGenderConf < TAU_LINK_ACCEPT || titleGenderConflict) gReasons.push('LOW_CONFIDENCE');
       if (cccdGender && cccdGender !== titleGender) gReasons.push('CCCD_GENDER_MISMATCH');
       fields.gender = {
         status: gReasons.length > 0 ? 'review' : 'accepted',
@@ -635,6 +719,30 @@ function parseSingleChunkNeural(
   return { passengers, unassigned, warnings: [...warnings], engine: 'neural' };
 }
 
+function parseChunkedNeural(
+  rawInput: string,
+  todayIso: string,
+  flightDateIso: string,
+  flightDateDefaulted: boolean,
+  predictor: NeuralPredictor,
+): ParseResult {
+  const chunks = splitRawIntoChunks(rawInput);
+  if (chunks.length <= 1) {
+    return parseSingleChunkNeural(rawInput, todayIso, flightDateIso, flightDateDefaulted, predictor);
+  }
+  const allPax: PassengerResult[] = [];
+  const unassigned: UnassignedSpan[] = [];
+  const warnings = new Set<ReasonCode>();
+  for (const ch of chunks) {
+    const sub = parseSingleChunkNeural(ch.text, todayIso, flightDateIso, flightDateDefaulted, predictor);
+    for (const p of sub.passengers) allPax.push(shiftPassengerSpan(p, ch.startOffset));
+    for (const u of sub.unassigned) unassigned.push({ ...u, span: shiftSpan(u.span, ch.startOffset) ?? u.span });
+    for (const w of sub.warnings) warnings.add(w);
+  }
+  allPax.sort((a, b) => a.sourceSpan[0] - b.sourceSpan[0] || a.sourceSpan[1] - b.sourceSpan[1]);
+  return { passengers: allPax, unassigned, warnings: [...warnings], engine: 'neural' };
+}
+
 export function parsePassengersNeuralWithPredictor(
   rawInput: string,
   predictor: NeuralPredictor,
@@ -653,32 +761,26 @@ export function parsePassengersNeuralWithPredictor(
     const allPax: PassengerResult[] = [...gdsRes.passengers];
     const unassigned: UnassignedSpan[] = [];
     const warnings = new Set<ReasonCode>(gdsRes.passengers.flatMap(p => p.warnings));
-    for (const lo of gdsRes.leftoverLines) {
-      const sub = parsePassengersNeuralWithPredictor(lo.text, predictor, opts);
-      for (const p of sub.passengers) allPax.push(shiftPassengerSpan(p, lo.startOffset));
-      for (const u of sub.unassigned) unassigned.push({ ...u, span: shiftSpan(u.span, lo.startOffset) ?? u.span });
+    if (gdsRes.leftoverLines.length > 0) {
+      // Blank out GDS lines while preserving line breaks & exact char offsets so multi-line
+      // blocks (`Khách 1:\nHọ tên: ...`) and TSV headers stay intact (Neural-only; core.ts untouched!).
+      const buf: string[] = rawInput.split('').map<string>(c => (c === '\n' || c === '\r' ? c : ' '));
+      for (const lo of gdsRes.leftoverLines) {
+        for (let i = 0; i < lo.text.length; i++) {
+          buf[lo.startOffset + i] = lo.text[i];
+        }
+      }
+      const sub = parseChunkedNeural(buf.join(''), todayIso, flightDateIso, flightDateDefaulted, predictor);
+      allPax.push(...sub.passengers);
+      unassigned.push(...sub.unassigned);
       for (const w of sub.warnings) warnings.add(w);
     }
     allPax.sort((a, b) => a.sourceSpan[0] - b.sourceSpan[0] || a.sourceSpan[1] - b.sourceSpan[1]);
     return { passengers: allPax, unassigned, warnings: [...warnings], engine: 'neural' };
   }
 
-  // Safe chunking for huge pastes (>256 tokens) keeps memory & latency strictly bounded!
-  const chunks = splitRawIntoChunks(rawInput);
-  if (chunks.length <= 1) {
-    return parseSingleChunkNeural(rawInput, todayIso, flightDateIso, flightDateDefaulted, predictor);
-  }
-  const allPax: PassengerResult[] = [];
-  const unassigned: UnassignedSpan[] = [];
-  const warnings = new Set<ReasonCode>();
-  for (const ch of chunks) {
-    const sub = parseSingleChunkNeural(ch.text, todayIso, flightDateIso, flightDateDefaulted, predictor);
-    for (const p of sub.passengers) allPax.push(shiftPassengerSpan(p, ch.startOffset));
-    for (const u of sub.unassigned) unassigned.push({ ...u, span: shiftSpan(u.span, ch.startOffset) ?? u.span });
-    for (const w of sub.warnings) warnings.add(w);
-  }
-  allPax.sort((a, b) => a.sourceSpan[0] - b.sourceSpan[0] || a.sourceSpan[1] - b.sourceSpan[1]);
-  return { passengers: allPax, unassigned, warnings: [...warnings], engine: 'neural' };
+  // Safe chunking for huge pastes (>256 real tokens, hard-capped <=512) keeps memory & latency bounded!
+  return parseChunkedNeural(rawInput, todayIso, flightDateIso, flightDateDefaulted, predictor);
 }
 
 export function parsePassengersNeural(rawInput: string, opts: ParseOptions = {}): ParseResult {

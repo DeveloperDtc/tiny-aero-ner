@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { countCodePoints, encodeTokenChars } from '../src/neural/char-factors.ts';
-import { parsePassengersNeural } from '../src/neural/decode.ts';
+import { parsePassengersNeural, parsePassengersNeuralWithPredictor } from '../src/neural/decode.ts';
+import { applyDisagreementGuard } from '../src/neural/disagreement.ts';
 import { loadNeuralModel, runNeuralModel } from '../src/neural/model.ts';
 import { parseNeuralDateSpan, parseNeuralDocSpan } from '../src/neural/parse-fields.ts';
 import { NEURAL_MODEL_META, NEURAL_WEIGHTS_BASE64 } from '../src/neural/weights.generated.ts';
@@ -160,5 +161,67 @@ describe('Track B HierSepCNN_CRF INT8 pure-TS runtime & full 3-head parity', () 
       today: '2026-01-10',
     });
     assert.equal(bankRes.passengers[0]?.data.documentCode, undefined);
+  });
+
+  it('guards Iter 5 audit fixes (GDS leftover block, same-line title, infant DOB, chunk<=512, guard omission)', () => {
+    const model = loadNeuralModel(NEURAL_WEIGHTS_BASE64);
+    const opts = { flightDate: '2026-06-15', today: '2026-01-10' };
+
+    // 1. Mixed GDS + labeled block + TSV keeps all fields of DOAN THI HAN and surname LUONG
+    const mixed = parsePassengersNeural(
+      [
+        'Chốt đoàn đi Bangkok 20/08/2026 nha em:',
+        '',
+        'Khách 1:\nHọ tên: Đoàn Thị Hân\nGT: Nữ\nNgày sinh: 14/05/1993\nCCCD: 079193004521\nNgày cấp: 10/02/2022',
+        '',
+        'STT\tHọ\tTên\tGiới tính\tNgày sinh\tSố giấy tờ\n2\tLương\tHoàng Anh\tNam\t09/11/1988\t031088123456',
+        '',
+        '1.1SMITH/JOHN MR\nSSR DOCS VN HK1 P/USA/C8H29K4L1/USA/15MAR85/M/15MAR32/SMITH/JOHN',
+      ].join('\n'),
+      opts,
+    );
+    assert.equal(mixed.passengers.length, 3);
+    assert.equal(mixed.passengers[0].data.fullName, 'DOAN THI HAN');
+    assert.equal(mixed.passengers[0].data.gender, 'F');
+    assert.equal(mixed.passengers[0].data.birthday, '1993-05-14');
+    assert.equal(mixed.passengers[0].data.documentCode, '079193004521');
+    assert.equal(mixed.passengers[1].data.fullName, 'LUONG HOANG ANH');
+    assert.equal(mixed.passengers[2].data.documentCode, 'C8H29K4L1');
+
+    // 2. Cross-line pronoun ("giúp chị nha") never overrides same-line title ("ck"/"nam")
+    const zalo = parsePassengersNeural(
+      [
+        '[14:20] Chị Trang: alo em check vé HN-PQC ngày 20/08/2026 giúp chị nha, tầm 9h sáng á',
+        '[14:21] Chị Trang: ck nguyen van bay, nam, 12/03/1990 HC: C1234567',
+      ].join('\n'),
+      opts,
+    );
+    assert.equal(zalo.passengers.length, 1);
+    assert.equal(zalo.passengers[0].data.gender, 'M');
+    assert.equal(zalo.passengers[0].needsReview, false);
+
+    // 3. 2025 infant DOB is NOT silently accepted as CHD
+    const fam = parsePassengersNeural('4. Bé gái Đặng Khánh Vy 14/04/2025', opts);
+    assert.equal(fam.passengers.length, 1);
+    assert.equal(fam.passengers[0].fields.birthday.value, '2025-04-14');
+    assert.equal(fam.passengers[0].fields.type.value, 'INF');
+    assert.equal(fam.passengers[0].needsReview, true);
+
+    // 4. Compact 30-row CSV stays strictly within C++ Pnr2Engine MAX_SEQ_TOKENS (512)
+    const csv = Array.from({ length: 30 }, (_, i) => `${i + 1},NGUYEN/VAN AN,MR,15/03/1995,001095123456`).join('\n');
+    let maxToks = 0;
+    parsePassengersNeuralWithPredictor(csv, toks => {
+      if (toks.length > maxToks) maxToks = toks.length;
+      return runNeuralModel(model, toks);
+    }, opts);
+    assert.ok(maxToks <= 512, `Chunk exceeded 512 tokens: ${maxToks}`);
+
+    // 5. Dual-Track Guard flags omissions when primary is missing a field found by challenger
+    const primary = parsePassengersNeural('DOAN THI HAN', opts);
+    const challenger = parsePassengersNeural('Chị Đoàn Thị Hân 14/05/1993 CCCD 079193004521', opts);
+    const guarded = applyDisagreementGuard(primary, challenger);
+    assert.equal(guarded.passengers[0].needsReview, true);
+    assert.equal(guarded.passengers[0].fields.birthday.status, 'review');
+    assert.deepEqual(guarded.passengers[0].fields.birthday.alternatives, ['1993-05-14']);
   });
 });
