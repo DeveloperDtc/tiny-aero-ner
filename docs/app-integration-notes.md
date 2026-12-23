@@ -1,0 +1,38 @@
+# LBA App Integration Notes (Do Not Edit App Repo Until Approved)
+
+During Round 1 & Round 2 research, `claude-opus-5-6` and `gemini-4-neon` verified several app-side issues **outside** `utils.ts` that must be addressed when integrating PassengerNER into `/Users/datacom/Desktop/datacom/LBA/Code/App`:
+
+1. **Premature accent/case stripping (`quick-input-passenger-info.tsx:55`):**
+   - Current code runs `inputValue.current.trim().toLocaleLowerCase().removeAccent()` *before* calling `processString`.
+   - This destroys useful cues (e.g., Vietnamese `năm` vs. `nam`, capitalization of foreign/given names, `Nữ` vs. `nu`).
+   - **Fix:** Pass raw `inputValue.current` directly to `parsePassengers()` / `processString()`.
+
+2. **Document silently dropped when `type` is missing (`passengers/index.tsx:59`):**
+   - Current code checks `if (!!passenger.type && !!passenger.documentCode)`.
+   - **Fix:** Check `if (passenger.documentCode && passenger.documentType)`.
+
+3. **`Gender.FEMALE === 0` truthiness trap (`constants.ts:391`):**
+   - Never write `if (passenger.gender)` — always check `passenger.gender !== undefined`.
+
+4. **Slot filling ignores passenger `type` (`passengers/index.tsx:40`):**
+   - Current code fills form slot `i` with parsed passenger `i`, even if an `INF` or `CHD` was pasted before an `ADT`.
+   - **Fix:** Match parsed passengers to booking form slots by `type` (`ADT`/`CHD`/`INF`) first, and warn/report any unmatched or extra passengers instead of silently dropping them.
+
+5. **Stale fields survive re-paste (`passengers/index.tsx:40-90`):**
+   - When a new paste omits `documentCode` or has an out-of-range `birthday`, the slot's previous values stay intact.
+   - **Fix:** Explicitly clear stale fields on replacement (or let the user confirm in a review UI before applying).
+
+6. **No review UI for ambiguous fields:**
+   - The legacy `QuickInputPassengerInfo[]` return shape cannot surface `review` / `alternatives` / `warnings`.
+   - **Fix:** Show a confirmation step displaying `needsReview` badges (`BARE_P_PASSPORT_AMBIGUOUS`, `CCCD_DOB_MISMATCH`, `CCCD_GENDER_MISMATCH`, `COLUMN_PASTE_REVIEW`, `PAX_TYPE_AGE_MISMATCH`, `CHD_OR_INF_AMBIGUOUS`) before committing values to the booking form.
+
+7. **OTA compatibility (`@revopush/react-native-code-push 2.6.3`):**
+   - Because PassengerNER ships as **pure TypeScript** (0 KB native binary delta), updates ship over RevoPush OTA without requiring App Store / Play Store releases.
+
+8. **`rxFullName` output constraint (`src/utils/regex/index.ts:32-58`):**
+   - Booking form requires ASCII uppercase letters, single spaces, ≥ 2 words (`/^[a-zA-Z]+(?: [a-zA-Z]+)+$/`). PassengerNER normalizes `Đ/đ -> D` and outputs uppercase ASCII matching this rule, while flagging 1-word names as `SINGLE_WORD_NAME`.
+
+9. **Exact `getMaxMinPassengerBirthday` bounds (`src/features/flight/utils.ts:427-452`):**
+   - `ADT`: `[flightDate - 108y, flightDate - 12y]`
+   - `CHD`: `[flightDate - 12y + 1d, flightDate - 2y]`
+   - `INF`: `[flightDate - 2y + 1d, today - 7d]` (upper bound is relative to `today`, **not** `flightDate`).

@@ -1,0 +1,7 @@
+node_modules/
+demo/node_modules/
+data/generated/
+artifacts/
+training/.venv/
+.DS_Store
+*.hbc

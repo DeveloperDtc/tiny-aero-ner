@@ -1,0 +1,19 @@
+{
+  "name": "passenger-ner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "gen": "node scripts/generate.ts --seed 42 --n 20000",
+    "features": "node scripts/export-features.ts",
+    "eval": "node scripts/evaluate.ts",
+    "bench": "node scripts/bench.ts",
+    "check:hermes": "bash scripts/check-hermes.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^5.8.3"
+  }
+}

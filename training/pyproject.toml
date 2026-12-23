@@ -1,0 +1,7 @@
+[project]
+name = "passenger-ner-training"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "python-crfsuite==0.9.12",
+]
