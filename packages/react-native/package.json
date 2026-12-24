@@ -1,6 +1,6 @@
 {
   "name": "@datacomvn/tiny-aero-ner",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Offline AI passenger extraction library for Vietnamese airline apps (chat, multi-message pastes, Excel, and future batch CCCD/passport OCR) — pure-TS + Nitro C++.",
   "main": "./lib/module/index.js",
   "types": "./lib/typescript/src/index.d.ts",
@@ -9,6 +9,16 @@
       "datacomvn-tiny-aero-ner-source": "./src/index.tsx",
       "types": "./lib/typescript/src/index.d.ts",
       "default": "./lib/module/index.js"
+    },
+    "./id-doc": {
+      "datacomvn-tiny-aero-ner-source": "./src/id-doc/index.ts",
+      "types": "./lib/typescript/src/id-doc/index.d.ts",
+      "default": "./lib/module/id-doc/index.js"
+    },
+    "./excel": {
+      "datacomvn-tiny-aero-ner-source": "./src/excel/index.ts",
+      "types": "./lib/typescript/src/excel/index.d.ts",
+      "default": "./lib/module/excel/index.js"
     },
     "./package.json": "./package.json"
   },
@@ -40,6 +50,7 @@
     "prepare": "bob build",
     "nitrogen": "nitrogen",
     "typecheck": "tsc",
+    "test": "node --test test/*.test.mjs",
     "lint": "eslint \"**/*.{js,ts,tsx}\"",
     "release": "npm publish --access public"
   },
@@ -138,5 +149,8 @@
       "eslint"
     ],
     "version": "0.65.0"
+  },
+  "dependencies": {
+    "fflate": "^0.8.2"
   }
 }

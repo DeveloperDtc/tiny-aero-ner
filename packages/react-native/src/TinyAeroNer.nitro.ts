@@ -43,6 +43,16 @@ export interface TinyAeroNer extends HybridObject<{
   parse(rawText: string, flightDate?: string, today?: string): string;
 
   /**
+   * Asynchronous variant of {@link parse} executed on Nitro's C++ background
+   * thread pool so large multi-message pastes never block the JS or UI thread.
+   */
+  parseAsync(
+    rawText: string,
+    flightDate?: string,
+    today?: string
+  ): Promise<string>;
+
+  /**
    * Low-level tensor inference entrypoint (`{"tokens":[...]}` -> JSON).
    * Kept for mathematical parity testing and micro-benchmarking.
    */

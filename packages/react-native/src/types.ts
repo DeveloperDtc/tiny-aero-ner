@@ -219,6 +219,11 @@ export interface NerRunner {
   loadModel(weightsBuffer: ArrayBuffer): boolean;
   isModelLoaded(): boolean;
   parse?(rawText: string, flightDate?: string, today?: string): string;
+  parseAsync?(
+    rawText: string,
+    flightDate?: string,
+    today?: string
+  ): Promise<string>;
   inferJson(inputJson: string): string;
   infer(request: InferRequest): InferResponse;
 }

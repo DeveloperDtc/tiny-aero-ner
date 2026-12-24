@@ -97,6 +97,22 @@ export function parse(
 }
 
 /**
+ * Asynchronous end-to-end native C++20 wrapper executed on Nitro's background
+ * thread pool so large multi-message pastes never block the JS or UI thread.
+ */
+export function parseAsync(
+  rawText: string,
+  flightDate?: string,
+  today?: string
+): Promise<string> {
+  return requireTinyAeroNerHybridObject().parseAsync(
+    rawText,
+    flightDate,
+    today
+  );
+}
+
+/**
  * Direct Nitro wrapper invoking C++ `inferJson(inputJson)`.
  */
 export function inferJson(inputJson: string): string {

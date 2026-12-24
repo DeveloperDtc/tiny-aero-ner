@@ -461,14 +461,22 @@ ParsedDoc parseDocSpan(const std::string& rawSpan, uint8_t modelDocType = 0) {
     modelDocType = 2;
   }
 
-  // Deterministic non-document number validation (VN phone / landline)
-  if ((cleaned.size() == 10 && cleaned[0] == '0' &&
-       (cleaned[1] == '3' || cleaned[1] == '5' || cleaned[1] == '7' || cleaned[1] == '8' || cleaned[1] == '9') &&
-       isAllDigits(cleaned)) ||
-      (cleaned.size() == 11 && cleaned.compare(0, 2, "84") == 0 &&
-       (cleaned[2] == '3' || cleaned[2] == '5' || cleaned[2] == '7' || cleaned[2] == '8' || cleaned[2] == '9') &&
-       isAllDigits(cleaned)) ||
-      (cleaned.size() == 11 && cleaned.compare(0, 2, "02") == 0 && isAllDigits(cleaned))) {
+  // Deterministic non-document number validation (VN phone / landline).
+  // Guard Trà Vinh CCCD (province `084`) missing its leading zero (`84[0-3]YYXXXXXX`, 11 digits):
+  // - When the model identifies CCCD context (`modelDocType == 1`), never reject `84[0-3]...` as a phone.
+  // - Real VN mobile allocations under `+84 3x` start at `8432`–`8439`, so `8430`/`8431` are safe CCCD candidates.
+  const bool isTraVinhZeroStrippedCccd =
+      cleaned.size() == 11 && cleaned.compare(0, 2, "84") == 0 && isAllDigits(cleaned) &&
+      cleaned[2] >= '0' && cleaned[2] <= '3' &&
+      (modelDocType == 1 || cleaned[2] != '3' || cleaned[3] < '2');
+  if (!isTraVinhZeroStrippedCccd &&
+      ((cleaned.size() == 10 && cleaned[0] == '0' &&
+        (cleaned[1] == '3' || cleaned[1] == '5' || cleaned[1] == '7' || cleaned[1] == '8' || cleaned[1] == '9') &&
+        isAllDigits(cleaned)) ||
+       (cleaned.size() == 11 && cleaned.compare(0, 2, "84") == 0 &&
+        (cleaned[2] == '3' || cleaned[2] == '5' || cleaned[2] == '7' || cleaned[2] == '8' || cleaned[2] == '9') &&
+        isAllDigits(cleaned)) ||
+       (cleaned.size() == 11 && cleaned.compare(0, 2, "02") == 0 && isAllDigits(cleaned)))) {
     out.reasons.push_back("PHONE_REJECTED_AS_DOC");
     return out;
   }

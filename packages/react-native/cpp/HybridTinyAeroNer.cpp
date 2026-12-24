@@ -85,6 +85,25 @@ std::string HybridTinyAeroNer::parse(const std::string& rawText,
   }
 }
 
+std::shared_ptr<Promise<std::string>> HybridTinyAeroNer::parseAsync(
+    const std::string& rawText,
+    const std::optional<std::string>& flightDate,
+    const std::optional<std::string>& today) {
+  auto keepAlive = shared_from_this();
+  return Promise<std::string>::async([keepAlive, this, rawText, flightDate, today]() {
+    try {
+      std::lock_guard<std::mutex> lock(_mutex);
+      return NativeParser::parseToJson(_engine, rawText,
+                                       flightDate.value_or(""),
+                                       today.value_or(""));
+    } catch (const std::exception& e) {
+      return Pnr2Engine::makeErrorJson(e.what());
+    } catch (...) {
+      return Pnr2Engine::makeErrorJson("Unknown native error in parseAsync");
+    }
+  });
+}
+
 std::string HybridTinyAeroNer::inferJson(const std::string& inputJson) {
   try {
     std::lock_guard<std::mutex> lock(_mutex);

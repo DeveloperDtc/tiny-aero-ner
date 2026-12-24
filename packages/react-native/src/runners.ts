@@ -4,11 +4,105 @@ import type { TinyAeroNer } from './TinyAeroNer.nitro';
 import type {
   CreateNerRunnerOptions,
   EngineInfo,
+  ExtractedPassenger,
   InferRequest,
   InferResponse,
   NerRunner,
+  PassengerFieldStatus,
   PureTsKernel,
 } from './types';
+
+interface NativeFieldLike {
+  readonly status?: PassengerFieldStatus;
+  readonly value?: string;
+}
+
+interface NativePassengerLike {
+  readonly fields?: Readonly<Record<string, NativeFieldLike | undefined>>;
+  readonly data?: Readonly<Record<string, string | undefined>>;
+}
+
+interface NativeParseResultLike {
+  readonly error?: string;
+  readonly passengers?: readonly NativePassengerLike[];
+}
+
+function mapNativeParseToInferResponse(
+  rawJson: string,
+  inputLength: number,
+  info: Pick<EngineInfo, 'engine' | 'version' | 'modelLoaded' | 'rawBytes'>
+): InferResponse {
+  let parsed: NativeParseResultLike;
+  try {
+    parsed = JSON.parse(rawJson) as NativeParseResultLike;
+  } catch (err) {
+    return {
+      status: 'error',
+      engine: info.engine,
+      version: info.version,
+      modelLoaded: info.modelLoaded,
+      rawBytes: info.rawBytes,
+      inputLength,
+      passengers: [],
+      message:
+        err instanceof Error
+          ? err.message
+          : 'Failed to parse native ParseResult JSON',
+    };
+  }
+
+  if (typeof parsed.error === 'string') {
+    return {
+      status: 'error',
+      engine: info.engine,
+      version: info.version,
+      modelLoaded: info.modelLoaded,
+      rawBytes: info.rawBytes,
+      inputLength,
+      passengers: [],
+      message: parsed.error,
+    };
+  }
+
+  const passengers: ExtractedPassenger[] = (parsed.passengers ?? []).map(
+    (p) => {
+      const data = p.data ?? {};
+      const fields = p.fields ?? {};
+      const fieldStatus: Record<string, PassengerFieldStatus> = {};
+      for (const [key, field] of Object.entries(fields)) {
+        if (field?.status) {
+          fieldStatus[key] = field.status;
+        }
+      }
+      const pType = data.type;
+      const gender = data.gender;
+      return {
+        ...(data.fullName !== undefined ? { fullName: data.fullName } : {}),
+        ...(data.surname !== undefined ? { surname: data.surname } : {}),
+        ...(data.givenName !== undefined ? { givenName: data.givenName } : {}),
+        ...(pType === 'ADT' || pType === 'CHD' || pType === 'INF'
+          ? { passengerType: pType }
+          : {}),
+        ...(gender === 'M' || gender === 'F' ? { gender } : {}),
+        ...(data.birthday !== undefined ? { dateOfBirth: data.birthday } : {}),
+        ...(data.documentCode !== undefined
+          ? { documentCode: data.documentCode }
+          : {}),
+        ...(Object.keys(fieldStatus).length > 0 ? { fieldStatus } : {}),
+      };
+    }
+  );
+
+  return {
+    status: 'ok',
+    engine: info.engine,
+    version: info.version,
+    modelLoaded: info.modelLoaded,
+    rawBytes: info.rawBytes,
+    inputLength,
+    passengers,
+  };
+}
 
 /**
  * React Native production runner backed by the shared C++20 Nitro HybridObject
@@ -18,7 +112,7 @@ import type {
  * - **`NitroRunner`** (RN production iOS/Android) and **`PureTsRunner`**
  *   (pure-TS fallback) share the same `PNR2` INT8 binary (`v1` ~133 KB or `v2` ~517 KB).
  * - Weights are loaded once via {@link loadModel} into owning C++ memory and
- *   reused across all subsequent {@link infer} / {@link inferJson} calls.
+ *   reused across all subsequent {@link parse} / {@link parseAsync} / {@link infer} calls.
  */
 export class NitroRunner implements NerRunner {
   public readonly engine = 'nitro-cpp' as const;
@@ -51,13 +145,22 @@ export class NitroRunner implements NerRunner {
     return this.hybridObject.parse(rawText, flightDate, today);
   }
 
+  public parseAsync(
+    rawText: string,
+    flightDate?: string,
+    today?: string
+  ): Promise<string> {
+    return this.hybridObject.parseAsync(rawText, flightDate, today);
+  }
+
   public inferJson(inputJson: string): string {
     return this.hybridObject.inferJson(inputJson);
   }
 
   public infer(request: InferRequest): InferResponse {
-    const raw = this.inferJson(JSON.stringify(request));
-    return JSON.parse(raw) as InferResponse;
+    const info = this.getEngineInfo();
+    const raw = this.parse(request.text, request.referenceDate);
+    return mapNativeParseToInferResponse(raw, request.text.length, info);
   }
 }
 

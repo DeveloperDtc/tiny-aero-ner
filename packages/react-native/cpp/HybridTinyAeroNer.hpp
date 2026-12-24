@@ -3,6 +3,7 @@
 #include "HybridTinyAeroNerSpec.hpp"
 #include "Pnr2Engine.hpp"
 
+#include <NitroModules/Promise.hpp>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -27,11 +28,15 @@ public:
   std::string parse(const std::string& rawText,
                     const std::optional<std::string>& flightDate,
                     const std::optional<std::string>& today) override;
+  std::shared_ptr<Promise<std::string>> parseAsync(
+      const std::string& rawText,
+      const std::optional<std::string>& flightDate,
+      const std::optional<std::string>& today) override;
   std::string inferJson(const std::string& inputJson) override;
 
 private:
   static constexpr const char* ENGINE_NAME = "nitro-cpp";
-  static constexpr const char* ENGINE_VERSION = "0.1.0";
+  static constexpr const char* ENGINE_VERSION = "1.0.1";
   static constexpr const char* MODEL_FORMAT = "PNR2";
 
   std::mutex _mutex;

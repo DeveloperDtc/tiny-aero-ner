@@ -1,0 +1,87 @@
+#include "../NativeParser.hpp"
+#include "../Pnr2Engine.hpp"
+
+#include <cstdint>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+using margelo::nitro::datacomvn_tinyaeroner::Pnr2Engine;
+namespace NativeParser = margelo::nitro::datacomvn_tinyaeroner::NativeParser;
+
+namespace {
+
+bool readFileBytes(const std::string& path, std::vector<uint8_t>& out) {
+  std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+  if (!ifs) return false;
+  const std::streamsize sz = ifs.tellg();
+  if (sz < 0) return false;
+  out.resize(static_cast<size_t>(sz));
+  ifs.seekg(0, std::ios::beg);
+  return sz == 0 || static_cast<bool>(ifs.read(reinterpret_cast<char*>(out.data()), sz));
+}
+
+#define CHECK(cond, msg)                                                  \
+  do {                                                                    \
+    if (!(cond)) {                                                        \
+      std::cerr << "[FAIL] " << (msg) << " (line " << __LINE__ << ")\n"; \
+      return 1;                                                           \
+    }                                                                     \
+  } while (0)
+
+} // namespace
+
+int main(int argc, char** argv) {
+  const std::string modelPath =
+      argc > 1 ? argv[1] : "../../../../models/hiersepcnn-v2/model.pnr2";
+  std::vector<uint8_t> weights;
+  if (!readFileBytes(modelPath, weights)) {
+    std::cerr << "[FAIL] Could not read model at " << modelPath << "\n";
+    return 1;
+  }
+
+  Pnr2Engine engine;
+  CHECK(engine.loadModel(weights.data(), weights.size()), "loadModel failed");
+
+  // 1. Tra Vinh CCCD missing leading zero (`084305123456` -> `84305123456`)
+  {
+    const std::string json = NativeParser::parseToJson(
+        engine, "NGUYEN THI MAI 15/03/2005 CCCD 84305123456", "2026-08-20", "2026-01-10");
+    CHECK(json.find("CCCD_LEADING_ZERO_LOST") != std::string::npos,
+          "Expected CCCD_LEADING_ZERO_LOST for 84305123456: " + json);
+    CHECK(json.find("\"084305123456\"") != std::string::npos,
+          "Expected padded alternative 084305123456: " + json);
+    CHECK(json.find("PHONE_REJECTED_AS_DOC") == std::string::npos,
+          "Must not reject 84305123456 as VN phone: " + json);
+  }
+
+  // 2. Real VN mobile phone `84912345678` must NOT become a document
+  {
+    const std::string json = NativeParser::parseToJson(
+        engine, "NGUYEN VAN AN 15/03/1995 SDT 84912345678", "2026-08-20", "2026-01-10");
+    CHECK(json.find("\"documentCode\":{\"status\":\"accepted\"") == std::string::npos,
+          "Real phone 84912345678 must not be accepted as documentCode: " + json);
+    CHECK(json.find("\"value\":\"84912345678\"") == std::string::npos,
+          "Real phone 84912345678 must not appear as any field value: " + json);
+  }
+
+  // 3. Real VN Viettel phone `84323456789` (uncued) must NOT become a document
+  {
+    const std::string json = NativeParser::parseToJson(
+        engine, "TRAN VAN BINH 10/10/1990 84323456789", "2026-08-20", "2026-01-10");
+    CHECK(json.find("\"documentCode\":{\"status\":\"accepted\"") == std::string::npos,
+          "Uncued Viettel phone 84323456789 must not be accepted as doc: " + json);
+  }
+
+  // 4. Tra Vinh CCCD in `8432...` range WITH explicit CCCD cue (`modelDocType == 1`)
+  {
+    const std::string json = NativeParser::parseToJson(
+        engine, "LE THI HOA 12/05/2020 CCCD 84320512345", "2026-08-20", "2026-01-10");
+    CHECK(json.find("084320512345") != std::string::npos,
+          "Expected cued 84320512345 to yield padded 084320512345: " + json);
+  }
+
+  std::cout << "[PASS] native_parser_test (4/4 regression checks)\n";
+  return 0;
+}
