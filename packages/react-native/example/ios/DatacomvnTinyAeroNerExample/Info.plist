@@ -34,6 +34,10 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Chụp ảnh CCCD, Thẻ Căn cước hoặc Hộ chiếu để kiểm thử OCR offline.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Chọn ảnh CCCD, Thẻ Căn cước hoặc Hộ chiếu từ thư viện để kiểm thử OCR offline.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string></string>
 	<key>RCTNewArchEnabled</key>

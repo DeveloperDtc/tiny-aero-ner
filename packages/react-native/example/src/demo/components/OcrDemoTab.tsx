@@ -8,17 +8,29 @@ import {
   View,
 } from 'react-native';
 import {
+  launchCamera,
+  launchImageLibrary,
+  type Asset,
+} from 'react-native-image-picker';
+import {
   computeMrzCheckDigit,
   getOcrStatus,
   isOcrAvailable,
   parseIdDocument,
   scanDocument,
+  scanDocuments,
   type DocumentResult,
   type DocumentScanInput,
   type OcrStatus,
 } from '@datacomvn/tiny-aero-ner';
 import { formatDocType, formatGender } from '../labels.ts';
 import { DEFAULT_FLIGHT_DATE, DEFAULT_TODAY } from '../presets.ts';
+
+function nowMs(): number {
+  const perf = (globalThis as { performance?: { now?: () => number } })
+    .performance;
+  return perf?.now ? perf.now() : Date.now();
+}
 
 function makeTd3(opts: {
   surname: string;
@@ -123,14 +135,35 @@ const ID_DOC_PRESETS: readonly IdDocPreset[] = [
   },
 ];
 
+interface LiveScanSummary {
+  readonly mode: 'gallery' | 'camera' | 'uri';
+  readonly imageCount: number;
+  readonly elapsedMs: number;
+  readonly results: readonly DocumentResult[];
+  readonly resolutions: readonly string[];
+}
+
 export function OcrDemoTab() {
   const [ocrStatus, setOcrStatus] = useState<OcrStatus | null>(null);
+  const [checkingStatus, setCheckingStatus] = useState<boolean>(false);
   const [selectedId, setSelectedId] = useState<string>(ID_DOC_PRESETS[0].id);
   const [imageUri, setImageUri] = useState<string>('');
-  const [scanResult, setScanResult] = useState<DocumentResult | null>(null);
+  const [liveSummary, setLiveSummary] = useState<LiveScanSummary | null>(null);
+  const [progressText, setProgressText] = useState<string>('');
+  const [pickerError, setPickerError] = useState<string>('');
   const [scanning, setScanning] = useState<boolean>(false);
 
   const ocrLinked = isOcrAvailable();
+
+  const refreshOcrStatus = async (forceRefresh: boolean) => {
+    setCheckingStatus(true);
+    try {
+      const st = await getOcrStatus(forceRefresh);
+      setOcrStatus(st);
+    } finally {
+      setCheckingStatus(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -154,32 +187,117 @@ export function OcrDemoTab() {
     [preset]
   );
 
-  const handleScanUri = async () => {
-    const trimmed = imageUri.trim();
-    if (!trimmed) return;
+  const runLiveScan = async (
+    mode: 'gallery' | 'camera' | 'uri',
+    assets: readonly Asset[]
+  ) => {
+    const uris = assets
+      .map((a) => a.uri?.trim() ?? '')
+      .filter((u) => u.length > 0);
+    if (uris.length === 0) {
+      setPickerError('Không nhận được URI ảnh hợp lệ.');
+      return;
+    }
+
+    const resolutions = assets
+      .filter((a) => a.uri?.trim())
+      .map((a) => (a.width && a.height ? `${a.width}×${a.height}` : 'unknown'));
+
+    setPickerError('');
     setScanning(true);
+    setLiveSummary(null);
+    setProgressText(`0/${uris.length}`);
+
+    const t0 = nowMs();
     try {
       // Use real device UTC date for live scans so age/expiry checks stay accurate.
-      const res = await scanDocument(trimmed);
-      setScanResult(res);
+      const results =
+        uris.length === 1
+          ? [await scanDocument(uris[0]!)]
+          : await scanDocuments(uris, {
+              dedupe: true,
+              onProgress: (done, total) => {
+                setProgressText(`${done}/${total}`);
+              },
+            });
+
+      setLiveSummary({
+        mode,
+        imageCount: uris.length,
+        elapsedMs: Math.max(0.1, nowMs() - t0),
+        results,
+        resolutions,
+      });
     } finally {
       setScanning(false);
+      setProgressText('');
     }
   };
 
-  const renderDocResult = (res: DocumentResult) => {
+  const handlePickGallery = async () => {
+    setPickerError('');
+    const response = await launchImageLibrary({
+      mediaType: 'photo',
+      // 0 = unlimited multi-select (supports scanning CCCD front + back + group).
+      selectionLimit: 0,
+      // Pass original HEIC/JPEG URI directly into native Vision/ML Kit.
+      assetRepresentationMode: 'current',
+    });
+    if (response.didCancel) return;
+    if (response.errorCode) {
+      setPickerError(
+        `Lỗi chọn ảnh (${response.errorCode}): ${response.errorMessage ?? 'không rõ'}`
+      );
+      return;
+    }
+    await runLiveScan('gallery', response.assets ?? []);
+  };
+
+  const handleLaunchCamera = async () => {
+    setPickerError('');
+    const response = await launchCamera({
+      mediaType: 'photo',
+      cameraType: 'back',
+      saveToPhotos: false,
+      assetRepresentationMode: 'current',
+    });
+    if (response.didCancel) return;
+    if (response.errorCode) {
+      setPickerError(
+        `Lỗi camera (${response.errorCode}): ${response.errorMessage ?? 'không rõ'}`
+      );
+      return;
+    }
+    await runLiveScan('camera', response.assets ?? []);
+  };
+
+  const handleScanUri = async () => {
+    const trimmed = imageUri.trim();
+    if (!trimmed) return;
+    await runLiveScan('uri', [{ uri: trimmed }]);
+  };
+
+  const renderDocResult = (res: DocumentResult, key?: string) => {
     const badgeStyle =
       res.status === 'accepted'
         ? styles.badgeAccepted
         : res.status === 'review'
           ? styles.badgeReview
           : styles.badgeRejected;
+    const fieldEntries = res.passenger
+      ? Object.entries(res.passenger.fields).filter(
+          ([, field]) => field.status !== 'missing'
+        )
+      : [];
+
     return (
-      <View style={styles.resultBox}>
+      <View key={key} style={styles.resultBox}>
         <View style={styles.statusRow}>
           <Text style={styles.cardTitle}>
-            Trạng thái: {res.status}
-            {res.source ? ` · ${res.source}` : ''}
+            {res.source ? `Nguồn: ${res.source}` : 'Kết quả quét'}
+            {res.sourceIndices && res.sourceIndices.length > 0
+              ? ` · ảnh #${res.sourceIndices.map((idx) => idx + 1).join('+')}`
+              : ''}
           </Text>
           <Text style={[styles.badge, badgeStyle]}>{res.status}</Text>
         </View>
@@ -190,13 +308,27 @@ export function OcrDemoTab() {
               {formatGender(res.passenger.gender)} ·{' '}
               {res.passenger.passengerType ?? '—'} ·{' '}
               {res.passenger.birthday ?? '—'}
+              {res.passenger.nationality
+                ? ` · ${res.passenger.nationality}`
+                : ''}
             </Text>
             <Text style={styles.paxMeta}>
               {res.passenger.documentCode
                 ? `${formatDocType(res.passenger.documentType)}: ${res.passenger.documentCode}`
                 : '—'}
+              {res.passenger.expiryDate
+                ? ` · HSD: ${res.passenger.expiryDate}`
+                : ''}
             </Text>
           </>
+        ) : null}
+        {fieldEntries.length > 0 ? (
+          <Text style={styles.fieldMeta}>
+            Fields:{' '}
+            {fieldEntries
+              .map(([name, field]) => `${name}=${field.status}`)
+              .join(' · ')}
+          </Text>
         ) : null}
         {res.reasons.length > 0 ? (
           <Text style={styles.reasonText}>Lý do: {res.reasons.join(', ')}</Text>
@@ -218,17 +350,63 @@ export function OcrDemoTab() {
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Trạng thái native OCR module</Text>
+        <View style={styles.statusRow}>
+          <Text style={styles.cardTitle}>Test OCR/QR trên máy thật</Text>
+          <Pressable
+            onPress={() => refreshOcrStatus(true)}
+            disabled={checkingStatus}
+            style={styles.refreshBtn}
+          >
+            <Text style={styles.refreshBtnText}>
+              {checkingStatus ? 'Đang kiểm…' : 'Kiểm tra lại'}
+            </Text>
+          </Pressable>
+        </View>
         <Text style={styles.meta}>
           Linked: {ocrLinked ? 'Có' : 'Chưa liên kết'} · Platform:{' '}
           {ocrStatus?.platform ?? '…'} · Engine: {ocrStatus?.engine ?? '…'} ·
           Ready: {ocrStatus?.ready ? 'Sẵn sàng' : 'Chưa sẵn sàng'}
           {ocrStatus?.reason ? ` (${ocrStatus.reason})` : ''}
         </Text>
+
+        <View style={styles.actionRow}>
+          <Pressable
+            onPress={handlePickGallery}
+            disabled={scanning}
+            style={[
+              styles.actionBtn,
+              styles.primaryBtn,
+              scanning && styles.scanBtnDisabled,
+            ]}
+          >
+            <Text style={styles.primaryBtnText}>
+              {scanning && progressText
+                ? `Đang quét ${progressText}…`
+                : 'Chọn ảnh (nhiều)'}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={handleLaunchCamera}
+            disabled={scanning}
+            style={[
+              styles.actionBtn,
+              styles.secondaryBtn,
+              scanning && styles.scanBtnDisabled,
+            ]}
+          >
+            <Text style={styles.secondaryBtnText}>Chụp ảnh</Text>
+          </Pressable>
+        </View>
+
+        <Text style={styles.helperText}>
+          Chọn mặt trước + mặt sau CCCD cùng lúc để test `scanDocuments()` tự
+          gộp (`dedupe`). Truyền thẳng URI gốc HEIC/JPEG không tiền xử lý JS.
+        </Text>
+
         <TextInput
           value={imageUri}
           onChangeText={setImageUri}
-          placeholder="file:///... hoặc content://... (ảnh CCCD / Hộ chiếu trên máy)"
+          placeholder="Hoặc dán URI thủ công: file:///... hoặc content://..."
           placeholderTextColor="#98A2B3"
           style={styles.uriInput}
           autoCapitalize="none"
@@ -243,10 +421,33 @@ export function OcrDemoTab() {
           ]}
         >
           <Text style={styles.scanBtnText}>
-            {scanning ? 'Đang quét…' : 'Gọi scanDocument(uri)'}
+            {scanning ? 'Đang quét…' : 'Quét URI đã dán'}
           </Text>
         </Pressable>
-        {scanResult ? renderDocResult(scanResult) : null}
+
+        {pickerError ? (
+          <Text style={styles.errorText}>{pickerError}</Text>
+        ) : null}
+
+        {liveSummary ? (
+          <View style={styles.summaryBox}>
+            <Text style={styles.summaryTitle}>
+              {liveSummary.mode === 'gallery'
+                ? 'Thư viện'
+                : liveSummary.mode === 'camera'
+                  ? 'Camera'
+                  : 'URI'}{' '}
+              · {liveSummary.imageCount} ảnh → {liveSummary.results.length} kết
+              quả · {liveSummary.elapsedMs.toFixed(0)} ms
+            </Text>
+            <Text style={styles.meta}>
+              Độ phân giải gốc: {liveSummary.resolutions.join(', ')}
+            </Text>
+            {liveSummary.results.map((res, idx) =>
+              renderDocResult(res, `live-${idx}`)
+            )}
+          </View>
+        ) : null}
       </View>
 
       <View style={styles.section}>
@@ -352,6 +553,29 @@ const styles = StyleSheet.create({
   },
   cardTitle: { fontSize: 13.5, fontWeight: '700', color: '#101828' },
   meta: { fontSize: 12, color: '#475467', lineHeight: 17 },
+  helperText: { fontSize: 11, color: '#667085', lineHeight: 16 },
+  refreshBtn: {
+    backgroundColor: '#F4EBFF',
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  refreshBtnText: { color: '#6941C6', fontSize: 11, fontWeight: '700' },
+  actionRow: { flexDirection: 'row', gap: 8 },
+  actionBtn: {
+    flex: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  primaryBtn: { backgroundColor: '#7F56D9' },
+  primaryBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  secondaryBtn: {
+    backgroundColor: '#F4EBFF',
+    borderWidth: 1,
+    borderColor: '#D6BBFB',
+  },
+  secondaryBtnText: { color: '#6941C6', fontSize: 13, fontWeight: '700' },
   uriInput: {
     backgroundColor: '#F8FAFC',
     borderRadius: 10,
@@ -363,13 +587,21 @@ const styles = StyleSheet.create({
     color: '#101828',
   },
   scanBtn: {
-    backgroundColor: '#7F56D9',
+    backgroundColor: '#344054',
     borderRadius: 10,
-    paddingVertical: 9,
+    paddingVertical: 8,
     alignItems: 'center',
   },
   scanBtnDisabled: { opacity: 0.45 },
-  scanBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  scanBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
+  errorText: { fontSize: 12, color: '#B42318', fontWeight: '600' },
+  summaryBox: {
+    gap: 8,
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: '#EAECF0',
+  },
+  summaryTitle: { fontSize: 12.5, fontWeight: '700', color: '#101828' },
   payloadBox: {
     backgroundColor: '#F8FAFC',
     borderRadius: 10,
@@ -410,5 +642,6 @@ const styles = StyleSheet.create({
   badgeRejected: { backgroundColor: '#FEE4E2', color: '#B42318' },
   paxName: { fontSize: 13.5, fontWeight: '700', color: '#101828' },
   paxMeta: { fontSize: 12, color: '#344054' },
+  fieldMeta: { fontSize: 10.5, color: '#475467' },
   reasonText: { fontSize: 11, fontWeight: '600', color: '#B54708' },
 });

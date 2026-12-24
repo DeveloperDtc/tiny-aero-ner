@@ -1539,6 +1539,7 @@ __metadata:
     "@babel/preset-env": "npm:^7.25.3"
     "@babel/runtime": "npm:^7.25.0"
     "@react-native-community/cli": "npm:21.1.2"
+    "@react-native-documents/picker": "npm:^12.1.0"
     "@react-native/babel-preset": "npm:0.89.1"
     "@react-native/community-cli-plugin": "npm:0.89.1"
     "@react-native/jest-preset": "npm:0.89.1"
@@ -1548,6 +1549,7 @@ __metadata:
     react: "npm:19.3.0"
     react-native: "npm:0.89.1"
     react-native-builder-bob: "npm:^0.44.2"
+    react-native-image-picker: "npm:^8.3.0"
     react-native-monorepo-config: "npm:^0.4.0"
     react-native-nitro-modules: "npm:^0.37.2"
     react-native-safe-area-context: "npm:^5.11.1"
@@ -2156,6 +2158,16 @@ __metadata:
   bin:
     rnc-cli: build/bin.js
   checksum: 10c0/a0992147ea1af8cc4ee8a66df3dbd9e98efeefa2834a973f380fab1951cf182ff53089fe7cb749b131dea2150c4f780a0d82e8315b507f9fdfa0ace331009b2e
+  languageName: node
+  linkType: hard
+
+"@react-native-documents/picker@npm:^12.1.0":
+  version: 12.1.0
+  resolution: "@react-native-documents/picker@npm:12.1.0"
+  peerDependencies:
+    react: "*"
+    react-native: ">=0.79.0"
+  checksum: 10c0/ead03c8ec7f71da20b6f0a21701a483e2346a86cb080495ad2d0da3e654996030929700311c64d99f074be17f7502008ba9275b175c60fc76635ee8f5a0f2d5f
   languageName: node
   linkType: hard
 
@@ -7254,6 +7266,16 @@ __metadata:
   bin:
     bob: bin/bob
   checksum: 10c0/8bcbc62910e1cc0c5979a554af50c2a62307fd2a9286086bf20e28cc8a39366a91069f84592c64ba5e0eb7e4513a5c63c5bcc80f954d00064523f88d550fb297
+  languageName: node
+  linkType: hard
+
+"react-native-image-picker@npm:^8.3.0":
+  version: 8.3.1
+  resolution: "react-native-image-picker@npm:8.3.1"
+  peerDependencies:
+    react: "*"
+    react-native: "*"
+  checksum: 10c0/48d55c62f43564f0cdaa4a74936bb74ba96f5ba8424008ab0a4e968fe2982105d2e4664d6179494f7efa42984822e6270582c6567d4dd3ceca7ac01da91829bc
   languageName: node
   linkType: hard
 

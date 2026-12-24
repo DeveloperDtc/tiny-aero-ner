@@ -1,12 +1,31 @@
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
+  errorCodes,
+  isErrorWithCode,
+  keepLocalCopy,
+  pick,
+  types,
+} from '@react-native-documents/picker';
+import {
   readPassengersFromXlsx,
   type ExcelColumnMapping,
+  type ExcelReadResult,
 } from '@datacomvn/tiny-aero-ner';
 import { formatDocType, formatGender } from '../labels.ts';
 import { DEFAULT_FLIGHT_DATE, DEFAULT_TODAY } from '../presets.ts';
 import { buildSampleXlsx, type SampleXlsxSpec } from '../sampleXlsx.ts';
+
+function nowMs(): number {
+  const perf = (globalThis as { performance?: { now?: () => number } })
+    .performance;
+  return perf?.now ? perf.now() : Date.now();
+}
+
+interface PickedXlsxFile {
+  readonly fileName: string;
+  readonly bytes: Uint8Array;
+}
 
 interface ExcelPreset {
   readonly id: string;
@@ -172,6 +191,9 @@ const EXCEL_PRESETS: readonly ExcelPreset[] = [
 
 export function ExcelDemoTab() {
   const [selectedId, setSelectedId] = useState<string>(EXCEL_PRESETS[0].id);
+  const [pickedFile, setPickedFile] = useState<PickedXlsxFile | null>(null);
+  const [pickError, setPickError] = useState<string>('');
+  const [picking, setPicking] = useState<boolean>(false);
   const [overrideMapping, setOverrideMapping] = useState<
     ExcelColumnMapping | undefined
   >(undefined);
@@ -179,19 +201,70 @@ export function ExcelDemoTab() {
   const preset =
     EXCEL_PRESETS.find((p) => p.id === selectedId) ?? EXCEL_PRESETS[0];
 
-  const { result, bytesLen, ms } = useMemo(() => {
-    const bytes = buildSampleXlsx(preset.spec);
-    const perf = (globalThis as { performance?: { now?: () => number } })
-      .performance;
-    const t0 = perf?.now ? perf.now() : Date.now();
-    const res = readPassengersFromXlsx(bytes, {
-      flightDate: DEFAULT_FLIGHT_DATE,
-      today: DEFAULT_TODAY,
-      ...(overrideMapping ? { mapping: overrideMapping } : {}),
-    });
-    const t1 = perf?.now ? perf.now() : Date.now();
-    return { result: res, bytesLen: bytes.length, ms: Math.max(0.01, t1 - t0) };
-  }, [preset, overrideMapping]);
+  const { result, bytesLen, ms, parseError } = useMemo((): {
+    result: ExcelReadResult | null;
+    bytesLen: number;
+    ms: number;
+    parseError: string;
+  } => {
+    const bytes = pickedFile ? pickedFile.bytes : buildSampleXlsx(preset.spec);
+    const t0 = nowMs();
+    try {
+      const res = readPassengersFromXlsx(bytes, {
+        ...(pickedFile
+          ? {}
+          : { flightDate: DEFAULT_FLIGHT_DATE, today: DEFAULT_TODAY }),
+        ...(overrideMapping ? { mapping: overrideMapping } : {}),
+      });
+      return {
+        result: res,
+        bytesLen: bytes.length,
+        ms: Math.max(0.01, nowMs() - t0),
+        parseError: '',
+      };
+    } catch (err) {
+      return {
+        result: null,
+        bytesLen: bytes.length,
+        ms: Math.max(0.01, nowMs() - t0),
+        parseError:
+          err instanceof Error
+            ? err.message
+            : 'Không đọc được file Excel đã chọn.',
+      };
+    }
+  }, [pickedFile, preset, overrideMapping]);
+
+  const handlePickXlsx = async () => {
+    setPickError('');
+    setPicking(true);
+    try {
+      const [file] = await pick({
+        mode: 'import',
+        type: [types.xlsx],
+      });
+      const fileName = file.name ?? 'passengers.xlsx';
+      const [copied] = await keepLocalCopy({
+        files: [{ uri: file.uri, fileName }],
+        destination: 'cachesDirectory',
+      });
+      const targetUri =
+        copied.status === 'success' ? copied.localUri : file.uri;
+      const response = await fetch(targetUri);
+      const buffer = await response.arrayBuffer();
+      setPickedFile({ fileName, bytes: new Uint8Array(buffer) });
+      setOverrideMapping(undefined);
+    } catch (err) {
+      if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) {
+        return;
+      }
+      setPickError(
+        err instanceof Error ? err.message : 'Không thể mở trình chọn file.'
+      );
+    } finally {
+      setPicking(false);
+    }
+  };
 
   return (
     <View style={styles.container}>
@@ -205,144 +278,204 @@ export function ExcelDemoTab() {
         </Text>
       </View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionLabel}>Mẫu file .xlsx</Text>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.presetRow}
-        >
-          {EXCEL_PRESETS.map((p) => {
-            const active = p.id === selectedId;
-            return (
-              <Pressable
-                key={p.id}
-                onPress={() => {
-                  setSelectedId(p.id);
-                  setOverrideMapping(undefined);
-                }}
-                style={[styles.presetChip, active && styles.presetChipActive]}
-              >
-                <Text
-                  style={[styles.presetTag, active && styles.presetTagActive]}
-                >
-                  {p.tag}
-                </Text>
-                <Text
-                  style={[
-                    styles.presetLabel,
-                    active && styles.presetLabelActive,
-                  ]}
-                >
-                  {p.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Test file .xlsx thật từ thiết bị</Text>
+        <View style={styles.fileBtnRow}>
+          <Pressable
+            onPress={handlePickXlsx}
+            disabled={picking}
+            style={[styles.pickBtn, picking && styles.pickBtnDisabled]}
+          >
+            <Text style={styles.pickBtnText}>
+              {picking ? 'Đang mở…' : 'Chọn file .xlsx'}
+            </Text>
+          </Pressable>
+          {pickedFile ? (
+            <Pressable
+              onPress={() => {
+                setPickedFile(null);
+                setOverrideMapping(undefined);
+                setPickError('');
+              }}
+              style={styles.clearFileBtn}
+            >
+              <Text style={styles.clearFileBtnText}>Dùng mẫu</Text>
+            </Pressable>
+          ) : null}
+        </View>
+        {pickedFile ? (
+          <Text style={styles.meta}>
+            File đang đọc: {pickedFile.fileName} ({bytesLen} bytes) · Thời gian
+            đọc: {ms.toFixed(2)} ms
+          </Text>
+        ) : (
+          <Text style={styles.meta}>
+            Hỗ trợ `.xlsx` (`sharedStrings`, `inlineStr`, ngày 1900/1904). Tự
+            chặn `.xls` cũ và zip-bomb.
+          </Text>
+        )}
+        {pickError ? <Text style={styles.errorText}>{pickError}</Text> : null}
       </View>
 
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>{preset.label}</Text>
-        <Text style={styles.desc}>{preset.description}</Text>
-        <View style={styles.previewTable}>
-          <Text style={styles.previewHead}>
-            {preset.previewHeaders.join(' | ')}
-          </Text>
-          {preset.previewRows.map((r, i) => (
-            <Text key={`row-${i}`} style={styles.previewRow}>
-              {r.join(' | ')}
-            </Text>
-          ))}
-        </View>
-        <Text style={styles.meta}>
-          Kích thước .xlsx giả lập: {bytesLen} bytes · Thời gian đọc:{' '}
-          {ms.toFixed(2)} ms
-        </Text>
-      </View>
+      {!pickedFile ? (
+        <>
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>Mẫu file .xlsx</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.presetRow}
+            >
+              {EXCEL_PRESETS.map((p) => {
+                const active = p.id === selectedId;
+                return (
+                  <Pressable
+                    key={p.id}
+                    onPress={() => {
+                      setSelectedId(p.id);
+                      setOverrideMapping(undefined);
+                    }}
+                    style={[
+                      styles.presetChip,
+                      active && styles.presetChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.presetTag,
+                        active && styles.presetTagActive,
+                      ]}
+                    >
+                      {p.tag}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.presetLabel,
+                        active && styles.presetLabelActive,
+                      ]}
+                    >
+                      {p.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
 
-      <View style={styles.card}>
-        <View style={styles.statusRow}>
-          <Text style={styles.cardTitle}>
-            Kết quả: {result.status}
-            {result.sheetName ? ` · sheet "${result.sheetName}"` : ''}
-          </Text>
-          <Text style={styles.countBadge}>
-            {result.passengers.length} khách
-          </Text>
-        </View>
-
-        {result.status === 'needs_mapping' ? (
-          <View style={styles.mappingBox}>
-            <Text style={styles.warnText}>
-              Lý do: {result.reasons.join(', ')}. Chọn cột họ tên để đọc tiếp:
-            </Text>
-            <View style={styles.btnRow}>
-              {result.columnCandidates.map((cand) => (
-                <Pressable
-                  key={`col-${cand.column}`}
-                  onPress={() => setOverrideMapping({ fullName: cand.column })}
-                  style={styles.mapBtn}
-                >
-                  <Text style={styles.mapBtnText}>
-                    Cột {cand.column + 1}: {cand.header}
-                  </Text>
-                </Pressable>
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>{preset.label}</Text>
+            <Text style={styles.desc}>{preset.description}</Text>
+            <View style={styles.previewTable}>
+              <Text style={styles.previewHead}>
+                {preset.previewHeaders.join(' | ')}
+              </Text>
+              {preset.previewRows.map((r, i) => (
+                <Text key={`row-${i}`} style={styles.previewRow}>
+                  {r.join(' | ')}
+                </Text>
               ))}
             </View>
+            <Text style={styles.meta}>
+              Kích thước .xlsx giả lập: {bytesLen} bytes · Thời gian đọc:{' '}
+              {ms.toFixed(2)} ms
+            </Text>
           </View>
-        ) : null}
+        </>
+      ) : null}
 
-        {overrideMapping ? (
-          <Pressable
-            onPress={() => setOverrideMapping(undefined)}
-            style={styles.resetBtn}
-          >
-            <Text style={styles.resetBtnText}>Xoá mapping thủ công</Text>
-          </Pressable>
-        ) : null}
+      {parseError ? (
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Lỗi đọc .xlsx</Text>
+          <Text style={styles.errorText}>{parseError}</Text>
+        </View>
+      ) : null}
 
-        {result.passengers.map((p) => {
-          const accepted = p.status === 'accepted';
-          return (
-            <View
-              key={`pax-${p.rowNumber}`}
-              style={[
-                styles.paxCard,
-                accepted ? styles.paxAccepted : styles.paxReview,
-              ]}
-            >
-              <View style={styles.statusRow}>
-                <Text style={styles.paxName}>
-                  Dòng {p.rowNumber}: {p.fullName ?? '—'}
-                </Text>
-                <Text
-                  style={[
-                    styles.badge,
-                    accepted ? styles.badgeAccepted : styles.badgeReview,
-                  ]}
-                >
-                  {accepted ? 'accepted' : 'review'}
-                </Text>
+      {result ? (
+        <View style={styles.card}>
+          <View style={styles.statusRow}>
+            <Text style={styles.cardTitle}>
+              Kết quả: {result.status}
+              {result.sheetName ? ` · sheet "${result.sheetName}"` : ''}
+            </Text>
+            <Text style={styles.countBadge}>
+              {result.passengers.length} khách
+            </Text>
+          </View>
+
+          {result.status === 'needs_mapping' ? (
+            <View style={styles.mappingBox}>
+              <Text style={styles.warnText}>
+                Lý do: {result.reasons.join(', ')}. Chọn cột họ tên để đọc tiếp:
+              </Text>
+              <View style={styles.btnRow}>
+                {result.columnCandidates.map((cand) => (
+                  <Pressable
+                    key={`col-${cand.column}`}
+                    onPress={() =>
+                      setOverrideMapping({ fullName: cand.column })
+                    }
+                    style={styles.mapBtn}
+                  >
+                    <Text style={styles.mapBtnText}>
+                      Cột {cand.column + 1}: {cand.header}
+                    </Text>
+                  </Pressable>
+                ))}
               </View>
-              <Text style={styles.paxMeta}>
-                {formatGender(p.gender)} · {p.passengerType ?? '—'} ·{' '}
-                {p.birthday ?? '—'}
-              </Text>
-              <Text style={styles.paxMeta}>
-                {p.documentCode
-                  ? `${formatDocType(p.documentType)}: ${p.documentCode}`
-                  : 'Không có giấy tờ'}
-              </Text>
-              {p.reasons.length > 0 ? (
-                <Text style={styles.reasonText}>
-                  Lý do: {p.reasons.join(', ')}
-                </Text>
-              ) : null}
             </View>
-          );
-        })}
-      </View>
+          ) : null}
+
+          {overrideMapping ? (
+            <Pressable
+              onPress={() => setOverrideMapping(undefined)}
+              style={styles.resetBtn}
+            >
+              <Text style={styles.resetBtnText}>Xoá mapping thủ công</Text>
+            </Pressable>
+          ) : null}
+
+          {result.passengers.map((p) => {
+            const accepted = p.status === 'accepted';
+            return (
+              <View
+                key={`pax-${p.rowNumber}`}
+                style={[
+                  styles.paxCard,
+                  accepted ? styles.paxAccepted : styles.paxReview,
+                ]}
+              >
+                <View style={styles.statusRow}>
+                  <Text style={styles.paxName}>
+                    Dòng {p.rowNumber}: {p.fullName ?? '—'}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.badge,
+                      accepted ? styles.badgeAccepted : styles.badgeReview,
+                    ]}
+                  >
+                    {accepted ? 'accepted' : 'review'}
+                  </Text>
+                </View>
+                <Text style={styles.paxMeta}>
+                  {formatGender(p.gender)} · {p.passengerType ?? '—'} ·{' '}
+                  {p.birthday ?? '—'}
+                </Text>
+                <Text style={styles.paxMeta}>
+                  {p.documentCode
+                    ? `${formatDocType(p.documentType)}: ${p.documentCode}`
+                    : 'Không có giấy tờ'}
+                </Text>
+                {p.reasons.length > 0 ? (
+                  <Text style={styles.reasonText}>
+                    Lý do: {p.reasons.join(', ')}
+                  </Text>
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -419,7 +552,27 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#344054',
   },
-  meta: { fontSize: 11, color: '#667085' },
+  meta: { fontSize: 11, color: '#667085', lineHeight: 16 },
+  fileBtnRow: { flexDirection: 'row', gap: 8 },
+  pickBtn: {
+    flex: 1,
+    backgroundColor: '#0B4A6F',
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  pickBtnDisabled: { opacity: 0.45 },
+  pickBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  clearFileBtn: {
+    backgroundColor: '#E0F2FE',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#BAE6FD',
+  },
+  clearFileBtnText: { color: '#0B4A6F', fontSize: 12.5, fontWeight: '700' },
+  errorText: { fontSize: 12, color: '#B42318', fontWeight: '600' },
   statusRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
