@@ -36,6 +36,19 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 
 ---
 
+## Lộ trình phát hành (`@datacomvn/tiny-aero-ner`)
+
+| Phiên bản | Phạm vi |
+|---|---|
+| **`v1` (`1.0.0`)** *(release npm hiện tại)* | Chỉ phục vụ **nhập nhanh thông tin hành khách** (tin nhắn Zalo/Messenger, paste gộp nhiều tin, bảng text, GDS/PNR). |
+| **`v1` mở rộng (`v1-extend`)** | Bổ sung tách **thông tin liên lạc** (tên, SĐT, email) và **thông tin xuất hóa đơn** (tên công ty, MST, địa chỉ, email hóa đơn). |
+| **`v2` (`2.x`)** | `v1` + **xử lý ảnh** (CCCD, hộ chiếu, hỗ trợ nhiều ảnh cùng lúc) và **import file Excel**. |
+| **`v2` mở rộng (`v2-extend`)** | Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn** cho luồng `v2`. |
+
+> **Chiến lược phân phối 1 thư viện, đổi model `.pnr2` linh hoạt:** Ứng dụng chỉ cần cài duy nhất một gói npm `@datacomvn/tiny-aero-ner@^1.0.0` (và sau này `^2.0.0` cho luồng ảnh/Excel), rồi nạp file model `.pnr2` tương ứng (`v1` chỉ hành khách hoặc `v1-extend` có thêm liên lạc + hóa đơn) qua cùng một API `loadModel()` + `parse()`. Cách này tránh hoàn toàn bẫy SemVer của nhãn prerelease như `^1.0.0-extend` (vì theo chuẩn SemVer `1.0.0-extend < 1.0.0`, dễ gây xung đột nâng cấp trên npm/yarn).
+
+---
+
 ## Hệ thống Tài liệu
 
 ### 1. Gói React Native Nitro C++20

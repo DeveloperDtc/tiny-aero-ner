@@ -1,6 +1,6 @@
 {
   "name": "@datacomvn/tiny-aero-ner",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Offline AI passenger extraction library for Vietnamese airline apps (chat, multi-message pastes, Excel, and future batch CCCD/passport OCR) — pure-TS + Nitro C++.",
   "main": "./lib/module/index.js",
   "types": "./lib/typescript/src/index.d.ts",

@@ -80,7 +80,18 @@ flowchart LR
 
 ---
 
-## 3. Lộ trình nghiên cứu & hoàn thiện đề xuất (Ưu tiên theo ROI)
+## 3. Lộ trình sản phẩm & nghiên cứu đề xuất
+
+### Lộ trình phát hành `@datacomvn/tiny-aero-ner`
+- **`v1` (`1.0.0`) *(release npm hiện tại)*:** Chỉ phục vụ **nhập nhanh hành khách** (chat, paste nhiều tin, bảng text, GDS/PNR).
+- **`v1` mở rộng (`v1-extend`):** Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn**.
+- **`v2` (`2.x`):** `v1` + **xử lý ảnh** (CCCD, hộ chiếu, nhiều ảnh cùng lúc) và **import Excel**.
+- **`v2` mở rộng (`v2-extend`):** Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn** cho luồng `v2`.
+- **Chiến lược phân phối 1 gói npm + đổi model `.pnr2`:** Duy trì duy nhất `@datacomvn/tiny-aero-ner` (`^1.0.0` cho text, `^2.0.0` cho đa phương thức) và đổi khả năng trích xuất (`passengers` vs `extended`) bằng file nhị phân `.pnr2` qua cùng API `loadModel()` + `parse()`.
+  Tránh hoàn toàn bẫy SemVer của prerelease tag như `^1.0.0-extend` (vốn nhỏ hơn `1.0.0` theo chuẩn SemVer và gây lỗi phân giải phiên bản).
+  Kiểm tra metadata model trước khi nạp bằng `readPnr2HeaderMeta()` (không cần sửa runtime C++).
+
+### Ưu tiên nghiên cứu & kiểm định kỹ thuật (theo ROI)
 
 1. **Giai đoạn A — Dọn sạch nợ kỹ thuật P1 trước khi tích hợp LBA (không cần dữ liệu mới):**
    - Tách entry point để chế độ `hybrid` mặc định không static-import `weights.generated.ts` (tiết kiệm `64.1 KB` JS).

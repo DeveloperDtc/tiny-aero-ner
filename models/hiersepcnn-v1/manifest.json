@@ -1,5 +1,7 @@
 {
   "name": "hiersepcnn-v1",
+  "variant": "passengers",
+  "capabilities": ["passengers"],
   "arch": "HierSepCNN_CRF",
   "format": "PNR2",
   "quantization": "per-channel-symmetric-int8",

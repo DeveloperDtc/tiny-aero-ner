@@ -22,17 +22,21 @@ import type { TinyAeroNer } from './TinyAeroNer.nitro';
 
 export { createNerRunner, getTinyAeroNerHybridObject, isNitroAvailable };
 export { NitroRunner, PureTsRunner };
-export { isValidPnr2Buffer, PACKAGE_VERSION } from './pnr2';
+export { isValidPnr2Buffer, PACKAGE_VERSION, readPnr2HeaderMeta } from './pnr2';
 export type { TinyAeroNer } from './TinyAeroNer.nitro';
 export type {
   CreateNerRunnerOptions,
   EngineInfo,
   EngineKind,
+  ExtractedContact,
+  ExtractedInvoice,
   ExtractedPassenger,
   InferInputSource,
   InferRequest,
   InferResponse,
   KernelStatus,
+  ModelCapability,
+  ModelVariant,
   NativeDocAttrPrediction,
   NativeInferError,
   NativeInferResult,
@@ -43,6 +47,7 @@ export type {
   NativeTokenInput,
   NerRunner,
   PassengerFieldStatus,
+  Pnr2HeaderMeta,
   PureTsKernel,
 } from './types';
 

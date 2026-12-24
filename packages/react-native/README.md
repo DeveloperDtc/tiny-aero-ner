@@ -21,10 +21,10 @@ rawText (UTF-8/UTF-16, NFD or NFC)
 
 `Pnr2Engine` reads architecture dimensions dynamically from the `PNR2` manifest JSON and supports switching models cleanly at runtime:
 
-| Model Artifact | Size (INT8) | Params | Heads | SHA-256 |
-| --- | ---: | ---: | --- | --- |
-| `models/hiersepcnn-v2/model.pnr2` *(recommended, `v3.1`)* | `529,188 B` (`516.8 KB`) | `472,946` | 4 (`BIO`, `Title`, `Link`, `DocType`) | `8723985d...407a` |
-| `models/hiersepcnn-v1/model.pnr2` *(legacy)* | `135,924 B` (`132.7 KB`) | `107,423` | 3 (`BIO`, `Title`, `Link`) | `03b91cf3...f4aa` |
+| Model Artifact                                            |              Size (INT8) |    Params | Heads                                 | SHA-256           |
+| --------------------------------------------------------- | -----------------------: | --------: | ------------------------------------- | ----------------- |
+| `models/hiersepcnn-v2/model.pnr2` _(recommended, `v3.1`)_ | `529,188 B` (`516.8 KB`) | `472,946` | 4 (`BIO`, `Title`, `Link`, `DocType`) | `8723985d...407a` |
+| `models/hiersepcnn-v1/model.pnr2` _(legacy)_              | `135,924 B` (`132.7 KB`) | `107,423` | 3 (`BIO`, `Title`, `Link`)            | `03b91cf3...f4aa` |
 
 ## Installation
 
@@ -33,7 +33,7 @@ yarn add @datacomvn/tiny-aero-ner react-native-nitro-modules
 cd ios && bundle exec pod install
 ```
 
-*Requires React Native with Nitro Modules (`react-native-nitro-modules@^0.37.2`).*
+_Requires React Native with Nitro Modules (`react-native-nitro-modules@^0.37.2`)._
 
 ## Usage
 
@@ -52,7 +52,7 @@ if (runner instanceof NitroRunner) {
   const rawJson = runner.parse(
     '1. NGUYEN VAN A MR 15/03/1995 CCCD 001095123456',
     '2026-08-20', // flightDate (YYYY-MM-DD) for exact ADT/CHD/INF age bounds
-    '2026-01-10'  // optional today (YYYY-MM-DD); defaults to device date
+    '2026-01-10' // optional today (YYYY-MM-DD); defaults to device date
   );
 
   const result = JSON.parse(rawJson);
@@ -104,6 +104,33 @@ yarn example bundle-install
 yarn example pod
 yarn example ios       # or: yarn example android
 ```
+
+## Roadmap & Single-Package Swappable-Model Strategy
+
+`@datacomvn/tiny-aero-ner` ships as **one clean npm package (`^1.0.0`)** with **swappable `.pnr2` model binaries** instead of fragile npm prerelease tags like `^1.0.0-extend` (which break standard SemVer resolution because `1.0.0-extend < 1.0.0` and lock users out of normal `^1.0.0` upgrades):
+
+- **`1.x.x` (current release `v1.0.0`):** Text pipeline. Loads passenger-only `v1` `.pnr2` models today, and later loads `v1-extend` `.pnr2` models (adding contact + VAT invoice extraction) through the exact same `loadModel()` + `parse()` API.
+- **`2.x.x`:** Multimodal pipeline (text + batch CCCD/passport image OCR + Excel import), following the same swappable `.pnr2` pattern for `v2` vs `v2-extend`.
+
+```ts
+import { loadModel, parse, readPnr2HeaderMeta } from '@datacomvn/tiny-aero-ner';
+
+// Inspect header metadata before loading (passenger-only today, or future extended .pnr2)
+const meta = readPnr2HeaderMeta(modelBuffer);
+const isExtended = meta?.variant === 'extended';
+
+// Same runtime API whether loading v1 passenger-only or future v1-extend model binary
+if (!loadModel(modelBuffer)) throw new Error('Invalid PNR2 model buffer');
+const result = JSON.parse(parse(rawText, '2026-08-20'));
+console.log({ isExtended, passengers: result.passengers });
+```
+
+| Release                                        | Scope                                                                                                                                           |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`v1` (`1.0.0`)** _(current npm release)_     | Quick passenger extraction from text (Zalo/Messenger chats, multi-message pastes, pasted tables, GDS/PNR).                                      |
+| **`v1-extend`** _(swappable `.pnr2` on `1.x`)_ | Add extraction for **contact details** (contact name, phone, email) and **VAT invoice details** (company name, tax ID, address, billing email). |
+| **`v2` (`2.x`)**                               | Everything in `v1` + **image OCR** (CCCD / passport, including multi-image batch import) and **Excel file import**.                             |
+| **`v2-extend`** _(swappable `.pnr2` on `2.x`)_ | Add **contact details** and **VAT invoice details** extraction on top of the multimodal `v2` pipeline.                                          |
 
 ## Publishing (npm)
 

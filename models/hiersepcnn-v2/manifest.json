@@ -1,5 +1,9 @@
 {
   "name": "hiersepcnn-crf-pnr2-v2",
+  "variant": "passengers",
+  "capabilities": [
+    "passengers"
+  ],
   "format": "PNR2",
   "quantization": "per-channel-symmetric-int8",
   "rawBytes": 529188,

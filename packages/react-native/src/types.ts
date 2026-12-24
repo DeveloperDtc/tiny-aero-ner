@@ -23,6 +23,31 @@ export type InferInputSource = 'chat' | 'paste' | 'excel' | 'ocr';
 export type PassengerFieldStatus = 'accepted' | 'review' | 'missing';
 
 /**
+ * Extraction capability advertised by a swappable `PNR2` model binary.
+ * - `'passengers'`: Core airline passenger extraction (`v1` & `v2`).
+ * - `'contact'`: Booking contact details extraction (`v1-extend` & `v2-extend`).
+ * - `'invoice'`: VAT invoice details extraction (`v1-extend` & `v2-extend`).
+ */
+export type ModelCapability = 'passengers' | 'contact' | 'invoice';
+
+/**
+ * Variant of a swappable `PNR2` model binary loaded via `loadModel()`.
+ * - `'passengers'`: Passenger-only model (`v1` / `v2`).
+ * - `'extended'`: Passenger + contact + VAT invoice model (`v1-extend` / `v2-extend`).
+ */
+export type ModelVariant = 'passengers' | 'extended';
+
+/**
+ * Metadata parsed from the UTF-8 JSON header of a `PNR2` binary buffer.
+ */
+export interface Pnr2HeaderMeta {
+  readonly version: number;
+  readonly variant?: ModelVariant;
+  readonly capabilities?: readonly ModelCapability[];
+  readonly config?: Readonly<Record<string, unknown>>;
+}
+
+/**
  * Runtime diagnostics returned by `getEngineInfo()`.
  */
 export interface EngineInfo {
@@ -129,6 +154,29 @@ export interface ExtractedPassenger {
 }
 
 /**
+ * Forward-compatible booking contact details for future `extended` `PNR2`
+ * models (`v1-extend` / `v2-extend`). Not populated by passenger-only `v1` models.
+ */
+export interface ExtractedContact {
+  readonly fullName?: string;
+  readonly phone?: string;
+  readonly email?: string;
+  readonly fieldStatus?: Readonly<Record<string, PassengerFieldStatus>>;
+}
+
+/**
+ * Forward-compatible VAT invoice details for future `extended` `PNR2`
+ * models (`v1-extend` / `v2-extend`). Not populated by passenger-only `v1` models.
+ */
+export interface ExtractedInvoice {
+  readonly companyName?: string;
+  readonly taxId?: string;
+  readonly address?: string;
+  readonly billingEmail?: string;
+  readonly fieldStatus?: Readonly<Record<string, PassengerFieldStatus>>;
+}
+
+/**
  * Structured inference response returned by `infer()` / deserialized from `inferJson()`.
  */
 export interface InferResponse {
@@ -139,6 +187,10 @@ export interface InferResponse {
   readonly rawBytes: number;
   readonly inputLength?: number;
   readonly passengers: readonly ExtractedPassenger[];
+  /** Optional booking contact details populated only by future `extended` `PNR2` models. */
+  readonly contact?: ExtractedContact;
+  /** Optional VAT invoice details populated only by future `extended` `PNR2` models. */
+  readonly invoice?: ExtractedInvoice;
   readonly message?: string;
 }
 
