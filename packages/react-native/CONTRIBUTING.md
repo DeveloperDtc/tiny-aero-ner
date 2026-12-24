@@ -6,9 +6,12 @@ We want this community to be friendly and respectful to each other. Please follo
 
 ## Development workflow
 
-This project is the core package (`@datacomvn/tiny-aero-ner`) inside `packages/react-native/`. The companion OCR package lives in `../ocr/` and the standalone example app lives in `../example/`.
+This project is a monorepo managed using [Yarn workspaces](https://yarnpkg.com/features/workspaces) inside `packages/react-native/`. It contains:
 
-> **Mandatory sync rule:** Whenever you change, fix a bug in, or bump `@datacomvn/tiny-aero-ner`, check and update `@datacomvn/tiny-aero-ner-ocr` (`../ocr/`) and `../example/` in the same commit. See [`../../AGENTS.md`](../../AGENTS.md) for the full checklist.
+- The unified library package `@datacomvn/tiny-aero-ner` in `packages/react-native/` (Text NER C++20 + Excel `.xlsx` + OS-native OCR/QR unbundled + `/id-doc`).
+- The example app in `example/`.
+
+> **Mandatory sync rule:** Every change or bug fix in `@datacomvn/tiny-aero-ner` must be audited across all shared modules (`cpp/`, `src/excel/`, `src/id-doc/`, `src/ocr/`, `ios/`, `android/`) and `example/`. See [`../../AGENTS.md`](../../AGENTS.md).
 
 To get started with the project, make sure you have the correct version of [Node.js](https://nodejs.org/) installed. See the [`.nvmrc`](./.nvmrc) file for the version used in this project.
 
@@ -35,13 +38,13 @@ To invoke **Nitrogen**, use the following command:
 yarn nitrogen
 ```
 
-The [example app](../example/) demonstrates usage of both `@datacomvn/tiny-aero-ner` (including built-in Excel import) and `@datacomvn/tiny-aero-ner-ocr`. You need to run it to test any changes you make.
+The [example app](example/) demonstrates all features of `@datacomvn/tiny-aero-ner` (Text NER, Excel import, OCR/QR, and `/id-doc`). You need to run it to test any changes you make.
 
 It is configured to use the local version of the library, so any changes you make to the library's source code will be reflected in the example app. Changes to the library's JavaScript code will be reflected in the example app without a rebuild, but native code changes will require a rebuild of the example app.
 
-If you want to use Android Studio or Xcode to edit the native code, you can open the `../example/android` or `../example/ios` directories respectively in those editors. To edit the Objective-C or Swift files, open `../example/ios/DatacomvnTinyAeroNerExample.xcworkspace` in Xcode and find the source files at `Pods > Development Pods > @datacomvn/tiny-aero-ner`.
+If you want to use Android Studio or Xcode to edit the native code, you can open the `example/android` or `example/ios` directories respectively in those editors. To edit the Objective-C or Swift files, open `example/ios/DatacomvnTinyAeroNerExample.xcworkspace` in Xcode and find the source files at `Pods > Development Pods > @datacomvn/tiny-aero-ner`.
 
-To edit the Java or Kotlin files, open `../example/android` in Android studio and find the source files at `datacomvn-tiny-aero-ner` under `Android`.
+To edit the Java or Kotlin files, open `example/android` in Android studio and find the source files at `datacomvn-tiny-aero-ner` under `Android`.
 
 You can use various commands from the root directory to work with the project.
 

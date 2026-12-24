@@ -86,7 +86,7 @@ Hai phiên review read-only đã **chẩn đoán đúng bản chất** (điểm 
      - Sửa OCR ngày (`O1/03/1995`, `15//03/1995`) luôn gắn `LOW_CONFIDENCE` (`review`); chặn năm hết hạn tương lai (`15MAR30` không gấp về `1930`); gắn `review` cho `INVALID_DOB` (`29/02/2023`); đồng bộ `CHD_OR_INF_AMBIGUOUS`, `PAX_TYPE_AGE_MISMATCH`, `isFlightDateBoundaryRisk`, lọc tên rỗng, cảnh báo span bị rớt.
      - Nối `tryParseGds` phía trước (`GDS/SSR DOCS` 100% deterministic) + chia chunk an toàn `>256` tokens (không bao giờ treo `O(T³)`).
    - **Tối ưu Hermes (`ops.ts`, `model.ts`):** bỏ tính CharCNN trên padding (`0..L-1`, giữ nguyên 100% parity, cắt **~83% FLOPs CharCNN**), tái sử dụng buffer `Uint8Array` (0 cấp phát/token), `hasBlankBetween` đổi sang `O(1)` prefix sum `Int32Array`.
-   - **Demo (thời điểm Iter 3, sau đó đã chuyển sang `packages/example/` bare RN `0.89.1`):** lazy-load weights `133 KB` khi bấm tab `Neural AI`/`So sánh`, debounce `150 ms` khi gõ, cập nhật `AiInfoTab.tsx`.
+   - **Demo (thời điểm Iter 3, sau đó đã chuyển sang `packages/react-native/example/` bare RN `0.89.1`):** lazy-load weights `133 KB` khi bấm tab `Neural AI`/`So sánh`, debounce `150 ms` khi gõ, cập nhật `AiInfoTab.tsx`.
 
 ---
 
@@ -263,4 +263,4 @@ Nhằm phản ánh đúng hành vi thực tế của đại lý (copy 3–7 bong
   - Pure compute (`inferTokens`): **`p50 = 0.598 ms`**, **`p95 = 1.105 ms`**, **`p99 = 1.310 ms`** (**nhanh gấp `13.9×`** Node V8 JIT!).
   - Full JSON round-trip (`inferJson`): **`p50 = 0.628 ms`**, **`p95 = 1.142 ms`**, **`p99 = 1.377 ms`** (**nhanh gấp `13.2×`** Node V8 JIT!).
 - **An toàn bộ nhớ & biên dịch:** **ASan + UBSan (`-fsanitize=address,undefined`) 0 lỗi / 0 leak**; kiểm chứng `-fsyntax-only -Wall -Wextra -Werror` với header thật của `react-native-nitro-modules` & JSI; `yarn typecheck && yarn lint && yarn prepare` **0 lỗi, 0 warnings**.
-- **`packages/example/`:** lúc hoàn tất `24861a7` đã nối `inferJson(...)` cho `v1`; ở **`aab36a7` (Track A v2)** đã chuyển hẳn sang gọi end-to-end **`nitroRunner.parse(...)`** với **`models/hiersepcnn-v2/model.pnr2` (`516.8 KB` INT8, 4 heads)**. Xem chi tiết tại [07-track-a-end-to-end-nitro-v2.md](07-track-a-end-to-end-nitro-v2.md).
+- **`packages/react-native/example/`:** lúc hoàn tất `24861a7` đã nối `inferJson(...)` cho `v1`; ở **`aab36a7` (Track A v2)** đã chuyển hẳn sang gọi end-to-end **`nitroRunner.parse(...)`** với **`models/hiersepcnn-v2/model.pnr2` (`516.8 KB` INT8, 4 heads)**. Xem chi tiết tại [07-track-a-end-to-end-nitro-v2.md](07-track-a-end-to-end-nitro-v2.md).

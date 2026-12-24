@@ -22,6 +22,8 @@ Pod::Spec.new do |s|
     "cpp/tests/**/*",
   ]
 
+  s.frameworks = "Vision", "ImageIO", "CoreGraphics"
+
   s.dependency 'React-jsi'
   s.dependency 'React-callinvoker'
 

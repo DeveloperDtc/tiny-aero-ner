@@ -17,9 +17,23 @@ registerHooks({
     }
     if (
       context.parentURL?.endsWith('/lib/module/index.js') &&
-      specifier === './excel'
+      (specifier === './excel' ||
+        specifier === './id-doc' ||
+        specifier === './ocr')
     ) {
-      return nextResolve('./excel/index.js', context);
+      return nextResolve(`${specifier}/index.js`, context);
+    }
+    if (
+      context.parentURL?.endsWith('/lib/module/ocr/index.js') &&
+      specifier === '../id-doc'
+    ) {
+      return nextResolve('../id-doc/index.js', context);
+    }
+    if (
+      context.parentURL?.endsWith('/lib/module/ocr/index.js') &&
+      specifier === '../nitro'
+    ) {
+      return nextResolve('../nitro.js', context);
     }
     if (
       context.parentURL?.endsWith('/lib/module/runners.js') &&

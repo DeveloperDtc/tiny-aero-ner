@@ -13,6 +13,16 @@
         "language": "c++",
         "implementationClassName": "HybridTinyAeroNer"
       }
+    },
+    "TinyAeroNerOcr": {
+      "ios": {
+        "language": "swift",
+        "implementationClassName": "HybridTinyAeroNerOcr"
+      },
+      "android": {
+        "language": "kotlin",
+        "implementationClassName": "HybridTinyAeroNerOcr"
+      }
     }
   },
   "ignorePaths": ["node_modules"]

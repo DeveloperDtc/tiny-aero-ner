@@ -72,7 +72,6 @@ export function parseCccdQr(rawPayload: string): ParsedCccdQr | null {
 
   const fullName = foldAsciiLettersUpper(nameRaw);
   if (!fullName || fullName.length < 2) {
-    reasons.push('QR_FORMAT_UNKNOWN');
     return null;
   }
 

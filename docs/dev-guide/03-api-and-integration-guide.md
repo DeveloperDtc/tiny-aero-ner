@@ -173,15 +173,23 @@ Chi tiết dòng code cụ thể nằm tại [docs/app-integration-notes.md](../
 
 ---
 
-## 6. Import Excel & Quét ảnh giấy tờ (`@datacomvn/tiny-aero-ner` & `-ocr`)
+## 6. Import Excel & Quét ảnh giấy tờ (tích hợp sẵn trong `@datacomvn/tiny-aero-ner`)
 
-- **Import Excel (`.xlsx`) tích hợp sẵn trong gói chính `@datacomvn/tiny-aero-ner`** (không tách `/excel`, không dùng `xlsx@0.18.5`):
-  ```ts
-  import { readPassengersFromXlsx } from '@datacomvn/tiny-aero-ner';
+Tất cả đều nằm chung trong **1 gói duy nhất `@datacomvn/tiny-aero-ner`** (không tách `/excel`, không tách riêng gói OCR):
 
-  const res = readPassengersFromXlsx(xlsxBytes, { flightDate: '2026-08-20' });
-  ```
-- **Quét ảnh CCCD / Thẻ Căn cước 2024 / Hộ chiếu (tuỳ chọn):** cài thêm **`@datacomvn/tiny-aero-ner-ocr`** (`packages/ocr/`, dùng Apple Vision / Android ML Kit unbundled; logic parse QR/MRZ ở `@datacomvn/tiny-aero-ner/id-doc`). Xem chi tiết tại [ADR-008](../research/08-v2-lean-ocr-excel-spec.md) và app mẫu [`packages/example/`](../../packages/example/README.md).
+```ts
+import {
+  readPassengersFromXlsx,
+  scanDocument,
+  scanDocuments,
+} from '@datacomvn/tiny-aero-ner';
+
+const excelRes = readPassengersFromXlsx(xlsxBytes, { flightDate: '2026-08-20' });
+const idRes = await scanDocument(imageUri, { flightDate: '2026-08-20' });
+```
+
+- **Excel (`.xlsx`):** thuần TS + `fflate`, không dùng `xlsx@0.18.5`.
+- **OCR / QR:** Apple Vision (`~0 KB` iOS) / Android ML Kit unbundled Play Services (`~0.46 MB`, không đính kèm model bundled); logic parse QR/MRZ thuần TS (cũng có ở `/id-doc`). Xem chi tiết tại [ADR-008](../research/08-v2-lean-ocr-excel-spec.md) và app mẫu [`packages/react-native/example/`](../../packages/react-native/example/README.md).
 
 ---
 

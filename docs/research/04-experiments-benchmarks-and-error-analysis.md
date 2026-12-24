@@ -112,7 +112,7 @@ Môi trường: **Node `v24.12.0` (`arm64`, Apple M2)**, 200 vòng lặp sau 20 
 - **Unit & Regression Tests:** `TZ=UTC npm test && TZ=America/New_York npm test` → **45 / 45 PASS** (trên cả 2 múi giờ).
 - **TS vs Python Int8 CRF Parity:** **`99.602%` (`3,507 / 3,521` tokens)**.
 - **Biên dịch Hermes (`scripts/check-hermes.sh`):** **19 / 19 JS modules** biên dịch bằng `hermesc` của LBA (read-only) với **0 lỗi**.
-- **Demo Expo lịch sử (SDK 58, đã thay bằng `packages/example/` bare RN `0.89.1`):** 630 modules đóng gói thành `1.8 MB` `.hbc`, **0 lỗi**.
+- **Demo Expo lịch sử (SDK 58, đã thay bằng `packages/react-native/example/` bare RN `0.89.1`):** 630 modules đóng gói thành `1.8 MB` `.hbc`, **0 lỗi**.
 
 ---
 

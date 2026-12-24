@@ -16,6 +16,7 @@ def reactNativeArchitectures() {
   return value ? value.split(",") : ["armeabi-v7a", "x86", "x86_64", "arm64-v8a"]
 }
 
+// Android always uses Play Services UNBUNDLED ML Kit (~0.46 MB total).
 apply plugin: "com.android.library"
 
 if (project.extensions.findByName("kotlin") == null) {
@@ -33,6 +34,7 @@ android {
 
   defaultConfig {
     minSdkVersion getExtOrDefault("minSdkVersion")
+    consumerProguardFiles "consumer-rules.pro"
 
     externalNativeBuild {
       cmake {
@@ -92,4 +94,10 @@ android {
 dependencies {
   implementation "com.facebook.react:react-android"
   implementation project(":react-native-nitro-modules")
+  implementation "androidx.exifinterface:exifinterface:1.4.1"
+  implementation "com.google.android.gms:play-services-base:18.5.0"
+
+  // Unbundled Play Services ML Kit (~0.26 MB OCR + ~0.2 MB QR): downloaded via Play Services.
+  implementation "com.google.android.gms:play-services-mlkit-text-recognition:19.0.1"
+  implementation "com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1"
 }

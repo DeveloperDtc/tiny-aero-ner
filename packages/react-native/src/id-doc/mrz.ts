@@ -1,5 +1,6 @@
 import {
   foldAsciiLettersUpper,
+  foldAsciiUpper,
   formatIsoDate,
   inspectCccdNumber,
   isValidCivilDate,
@@ -20,6 +21,7 @@ export interface ParsedMrz {
   readonly expiryDate?: string;
   readonly indefiniteExpiry: boolean;
   readonly nameTruncated: boolean;
+  readonly nameMalformed: boolean;
   readonly repaired: boolean;
   readonly checkDigitFailed: boolean;
   readonly reasons: readonly IdDocReasonCode[];
@@ -28,8 +30,8 @@ export interface ParsedMrz {
 const CHECK_WEIGHTS = [7, 3, 1];
 
 // Strict 1-character OCR repair maps (Round 2 consensus).
-// NOTE: `G` <-> `6` is intentionally omitted because its mod-10 delta is 10
-// (mathematically invisible to ICAO 9303 check digits).
+// NOTE: `G` <-> `6` and `1` <-> `L` are intentionally omitted because their
+// mod-10 delta is a multiple of 10 (mathematically invisible to ICAO 9303 check digits).
 const DIGIT_REPAIRS: Readonly<Record<string, string>> = {
   O: '0',
   I: '1',
@@ -45,6 +47,22 @@ const ALPHA_REPAIRS: Readonly<Record<string, string>> = {
   '5': 'S',
   '2': 'Z',
 };
+
+const PRINTED_NAME_LABELS = [
+  'HO CHU DEM VA TEN',
+  'HO VA TEN',
+  'HO TEN',
+  'FULL NAME',
+  'SURNAME',
+  'GIVEN NAMES',
+  'GIVEN NAME',
+  'FAMILY NAME',
+  'FIRST NAME',
+  'LAST NAME',
+  'NAME',
+  'NOM',
+  'PRENOMS',
+];
 
 function mrzCharValue(ch: string): number {
   const code = ch.charCodeAt(0);
@@ -90,8 +108,7 @@ interface RepairResult {
 
 /**
  * Verifies an ICAO 9303 field + check digit. If invalid, attempts AT MOST ONE
- * single-character OCR substitution (using `DIGIT_REPAIRS` for digit slots or
- * `ALPHA_REPAIRS` for alpha slots) and accepts it ONLY if there is a UNIQUE
+ * single-character OCR substitution and accepts it ONLY if there is a UNIQUE
  * valid solution. Callers MUST mark repaired results as `review`.
  */
 function verifyOrRepairField(
@@ -107,7 +124,6 @@ function verifyOrRepairField(
 
   const solutions: Array<{ value: string; check: string }> = [];
 
-  // Try repairing a single character in `field`.
   for (let i = 0; i < field.length; i += 1) {
     const ch = field[i] ?? '';
     const candidate = DIGIT_REPAIRS[ch] ?? ALPHA_REPAIRS[ch];
@@ -126,7 +142,6 @@ function verifyOrRepairField(
     }
   }
 
-  // Try repairing the check digit itself.
   const patchedCheck = DIGIT_REPAIRS[checkChar];
   if (patchedCheck && formatOk && checkDigitMatches(field, patchedCheck)) {
     solutions.push({ value: field, check: patchedCheck });
@@ -148,28 +163,61 @@ function normalizeMrzLine(rawLine: string): string {
     .replace(/^[^A-Z0-9<]+|[^A-Z0-9<]+$/g, '');
 }
 
+/**
+ * Tolerates minor Vision/ML Kit trailing `<` filler drift (e.g., 42–46 chars
+ * on TD3 name line 1 or 28–32 chars on TD1 name line 3) by trimming/padding
+ * ONLY trailing `<` characters.
+ */
+function normalizeMrzNameLineLength(
+  line: string,
+  targetLen: number
+): string | null {
+  if (line.length === targetLen) {
+    return line;
+  }
+  if (Math.abs(line.length - targetLen) > 4) {
+    return null;
+  }
+  if (line.length < targetLen && line.endsWith('<')) {
+    return line.padEnd(targetLen, '<');
+  }
+  if (line.length > targetLen) {
+    const trimmed = line.slice(0, targetLen);
+    const excess = line.slice(targetLen);
+    if (/^<+$/.test(excess)) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
 function parseMrzNameField(field: string): {
   fullName: string;
   surname?: string;
   givenName?: string;
   truncated: boolean;
+  malformed: boolean;
 } {
   const truncated =
     field.length > 0 &&
     field[field.length - 1] !== '<' &&
     /[A-Z]/.test(field[field.length - 1] ?? '');
 
-  const parts = field.split('<<');
-  const surname = (parts[0] ?? '')
-    .replace(/<+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const givenName = parts
-    .slice(1)
-    .join(' ')
-    .replace(/<+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  // Strip trailing filler `<` first so a dropped internal `<<` (`NGUYEN<VAN<AN<<<<`)
+  // cannot falsely split on the trailing filler and leave `givenName` empty.
+  const withoutTrailingFiller = field.replace(/<+$/, '');
+  const sepIdx = withoutTrailingFiller.indexOf('<<');
+  const malformed =
+    !truncated && sepIdx === -1 && withoutTrailingFiller.includes('<');
+
+  const rawSurname =
+    sepIdx >= 0
+      ? withoutTrailingFiller.slice(0, sepIdx)
+      : withoutTrailingFiller;
+  const rawGiven = sepIdx >= 0 ? withoutTrailingFiller.slice(sepIdx + 2) : '';
+
+  const surname = rawSurname.replace(/<+/g, ' ').replace(/\s+/g, ' ').trim();
+  const givenName = rawGiven.replace(/<+/g, ' ').replace(/\s+/g, ' ').trim();
 
   const fullName = [surname, givenName].filter(Boolean).join(' ').trim();
   return {
@@ -177,35 +225,47 @@ function parseMrzNameField(field: string): {
     ...(surname ? { surname } : {}),
     ...(givenName ? { givenName } : {}),
     truncated,
+    malformed,
   };
 }
 
-function parseMrzDob(raw6: string, todayYear: number): string | undefined {
+function parseMrzDob(raw6: string, todayIso: string): string | undefined {
   if (!/^\d{6}$/.test(raw6)) {
     return undefined;
   }
+  const todayYear = Number(todayIso.slice(0, 4));
   const yy = Number(raw6.slice(0, 2));
   const mm = Number(raw6.slice(2, 4));
   const dd = Number(raw6.slice(4, 6));
   const century = Math.floor(todayYear / 100) * 100;
   let year = century + yy;
-  if (year > todayYear) {
-    year -= 100;
+  if (!isValidCivilDate(year, mm, dd)) {
+    // Handle Feb 29 century check cleanly.
+    const prev = year - 100;
+    return isValidCivilDate(prev, mm, dd)
+      ? formatIsoDate(prev, mm, dd)
+      : undefined;
   }
-  return isValidCivilDate(year, mm, dd)
-    ? formatIsoDate(year, mm, dd)
-    : undefined;
+  let iso = formatIsoDate(year, mm, dd);
+  if (iso > todayIso) {
+    year -= 100;
+    if (!isValidCivilDate(year, mm, dd)) {
+      return undefined;
+    }
+    iso = formatIsoDate(year, mm, dd);
+  }
+  return iso;
 }
 
 function parseMrzExpiry(
   raw6: string,
   todayYear: number
-): { date?: string; indefinite: boolean } {
+): { date?: string; indefinite: boolean; invalid: boolean } {
   if (raw6 === '<<<<<<' || raw6 === '999999') {
-    return { indefinite: true };
+    return { indefinite: true, invalid: false };
   }
   if (!/^\d{6}$/.test(raw6)) {
-    return { indefinite: false };
+    return { indefinite: false, invalid: true };
   }
   const yy = Number(raw6.slice(0, 2));
   const mm = Number(raw6.slice(2, 4));
@@ -218,9 +278,13 @@ function parseMrzExpiry(
     year -= 100;
   }
   if (!isValidCivilDate(year, mm, dd)) {
-    return { indefinite: false };
+    return { indefinite: false, invalid: true };
   }
-  return { date: formatIsoDate(year, mm, dd), indefinite: false };
+  return {
+    date: formatIsoDate(year, mm, dd),
+    indefinite: false,
+    invalid: false,
+  };
 }
 
 function parseMrzSex(ch: string): IdDocGender | undefined {
@@ -243,10 +307,23 @@ function addReason(list: IdDocReasonCode[], code: IdDocReasonCode): void {
   }
 }
 
+function stripPrintedLabel(line: string): string {
+  let out = line.trim();
+  for (const label of PRINTED_NAME_LABELS) {
+    if (out === label) {
+      return '';
+    }
+    if (out.startsWith(`${label} `)) {
+      out = out.slice(label.length + 1).trim();
+    }
+  }
+  return out;
+}
+
 function parseTd3Pair(
   line1: string,
   line2: string,
-  todayYear: number,
+  todayIso: string,
   referenceDate: string
 ): ParsedMrz | null {
   if (line1.length !== 44 || line2.length !== 44) {
@@ -256,6 +333,7 @@ function parseTd3Pair(
     return null;
   }
 
+  const todayYear = Number(todayIso.slice(0, 4));
   const issuingCountry = cleanCountry(line1.slice(2, 5));
   const nameInfo = parseMrzNameField(line1.slice(5, 44));
   if (!nameInfo.fullName) {
@@ -318,14 +396,22 @@ function parseTd3Pair(
   if (nameInfo.truncated) {
     addReason(reasons, 'MRZ_NAME_TRUNCATED');
   }
+  if (nameInfo.malformed) {
+    addReason(reasons, 'MRZ_NAME_MALFORMED');
+  }
+  if (!gender) {
+    addReason(reasons, 'MRZ_SEX_UNVERIFIED');
+  }
 
-  const birthday = parseMrzDob(dobCheck.value, todayYear);
+  const birthday = parseMrzDob(dobCheck.value, todayIso);
   if (!birthday) {
     addReason(reasons, 'DOB_INVALID');
   }
 
   const expiry = parseMrzExpiry(expCheck.value, todayYear);
-  if (expiry.indefinite) {
+  if (expiry.invalid) {
+    addReason(reasons, 'MRZ_EXPIRY_INVALID');
+  } else if (expiry.indefinite) {
     addReason(reasons, 'MRZ_INDEFINITE_EXPIRY_UNVERIFIED');
   } else if (expiry.date && expiry.date < referenceDate) {
     addReason(reasons, 'MRZ_EXPIRED');
@@ -350,6 +436,7 @@ function parseTd3Pair(
     ...(expiry.date ? { expiryDate: expiry.date } : {}),
     indefiniteExpiry: expiry.indefinite,
     nameTruncated: nameInfo.truncated,
+    nameMalformed: nameInfo.malformed,
     repaired,
     checkDigitFailed,
     reasons,
@@ -360,7 +447,7 @@ function parseTd1Triple(
   line1: string,
   line2: string,
   line3: string,
-  todayYear: number,
+  todayIso: string,
   referenceDate: string
 ): ParsedMrz | null {
   if (line1.length !== 30 || line2.length !== 30 || line3.length !== 30) {
@@ -371,6 +458,7 @@ function parseTd1Triple(
     return null;
   }
 
+  const todayYear = Number(todayIso.slice(0, 4));
   const issuingCountry = cleanCountry(line1.slice(2, 5));
   const docCheck = verifyOrRepairField(
     line1.slice(5, 14),
@@ -425,35 +513,51 @@ function parseTd1Triple(
   if (nameInfo.truncated) {
     addReason(reasons, 'MRZ_NAME_TRUNCATED');
   }
+  if (nameInfo.malformed) {
+    addReason(reasons, 'MRZ_NAME_MALFORMED');
+  }
+  if (!gender) {
+    addReason(reasons, 'MRZ_SEX_UNVERIFIED');
+  }
 
-  const birthday = parseMrzDob(dobCheck.value, todayYear);
+  const birthday = parseMrzDob(dobCheck.value, todayIso);
   if (!birthday) {
     addReason(reasons, 'DOB_INVALID');
   }
 
   const expiry = parseMrzExpiry(expCheck.value, todayYear);
-  if (expiry.indefinite) {
+  if (expiry.invalid) {
+    addReason(reasons, 'MRZ_EXPIRY_INVALID');
+  } else if (expiry.indefinite) {
     addReason(reasons, 'MRZ_INDEFINITE_EXPIRY_UNVERIFIED');
   } else if (expiry.date && expiry.date < referenceDate) {
     addReason(reasons, 'MRZ_EXPIRED');
   }
 
-  // On Vietnamese CCCD TD1 back side, the full 12-digit ID often sits in optional1.
   const baseDocCode = docCheck.value.replace(/<+/g, '');
   const opt1Digits = optional1.replace(/<+/g, '');
   let documentCode = baseDocCode;
-  if (
-    issuingCountry === 'VNM' &&
-    /^\d{12}$/.test(opt1Digits) &&
-    opt1Digits.endsWith(baseDocCode)
-  ) {
-    documentCode = opt1Digits;
-  } else if (
-    issuingCountry === 'VNM' &&
-    /^\d{12}$/.test(opt1Digits.slice(0, 12)) &&
-    opt1Digits.slice(0, 12).endsWith(baseDocCode)
-  ) {
-    documentCode = opt1Digits.slice(0, 12);
+
+  if (issuingCountry !== 'VNM') {
+    // Only Vietnamese TD1 CCCD/Căn cước cards are supported for domestic flights.
+    addReason(reasons, 'UNSUPPORTED_DOCUMENT_TYPE');
+  } else {
+    if (
+      /^\d{9}$/.test(baseDocCode) &&
+      /^\d{12}$/.test(opt1Digits) &&
+      opt1Digits.endsWith(baseDocCode)
+    ) {
+      documentCode = opt1Digits;
+    } else if (
+      /^\d{9}$/.test(baseDocCode) &&
+      /^\d{12}$/.test(opt1Digits.slice(0, 12)) &&
+      opt1Digits.slice(0, 12).endsWith(baseDocCode)
+    ) {
+      documentCode = opt1Digits.slice(0, 12);
+    } else {
+      // Prevent silent `6->G` or 9-digit CCCD fallback from ever returning `accepted`.
+      addReason(reasons, 'MRZ_CHECK_DIGIT_FAILED');
+    }
   }
 
   if (!documentCode) {
@@ -495,44 +599,25 @@ function parseTd1Triple(
     ...(expiry.date ? { expiryDate: expiry.date } : {}),
     indefiniteExpiry: expiry.indefinite,
     nameTruncated: nameInfo.truncated,
+    nameMalformed: nameInfo.malformed,
     repaired,
     checkDigitFailed,
     reasons,
   };
 }
 
-function isTokenSequencePresent(haystack: string, needle: string): boolean {
-  const hTokens = haystack.split(' ').filter(Boolean);
-  const nTokens = needle.split(' ').filter(Boolean);
-  if (nTokens.length === 0 || hTokens.length < nTokens.length) {
-    return false;
-  }
-  for (let i = 0; i <= hTokens.length - nTokens.length; i += 1) {
-    let matched = true;
-    for (let j = 0; j < nTokens.length; j += 1) {
-      if (hTokens[i + j] !== nTokens[j]) {
-        matched = false;
-        break;
-      }
-    }
-    if (matched) {
-      return true;
-    }
-  }
-  return false;
-}
-
 /**
- * Parses TD1 (3×30) or TD3 (2×44) MRZ from OCR text lines, and cross-checks
- * the MRZ name against non-MRZ printed OCR text lines (because ICAO 9303 check
- * digits do NOT cover TD3 names or TD1 composite name fields).
+ * Parses TD1 (3×30) or TD3 (2×44) MRZ from OCR text lines, and cross-checks:
+ * - MRZ name against non-MRZ printed OCR text (supports both single-line and
+ *   split Surname / Given-names lines; rejects shortened prefixes).
+ * - TD3 passport document number against non-MRZ printed OCR text (guards
+ *   against ALL mod-10 blind spots including `G↔6` and `1↔L`).
  */
 export function parseMrzFromTextLines(
   textLines: readonly string[],
   todayIso: string,
   referenceDate: string
 ): ParsedMrz | null {
-  const todayYear = Number(todayIso.slice(0, 4));
   const normalized = textLines.map(normalizeMrzLine);
 
   let best: { parsed: ParsedMrz; mrzIndices: Set<number> } | null = null;
@@ -545,7 +630,6 @@ export function parseMrzFromTextLines(
       best = { parsed: candidate, mrzIndices: new Set(indices) };
       return;
     }
-    // Prefer candidates with passing check digits, then unrepaired ones.
     const candScore =
       (candidate.checkDigitFailed ? 0 : 2) + (candidate.repaired ? 0 : 1);
     const bestScore =
@@ -555,26 +639,48 @@ export function parseMrzFromTextLines(
     }
   };
 
-  // TD3 (2×44)
-  for (let i = 0; i + 1 < normalized.length; i += 1) {
-    const l1 = normalized[i] ?? '';
-    const l2 = normalized[i + 1] ?? '';
-    if (l1.length === 44 && l2.length === 44) {
-      consider(parseTd3Pair(l1, l2, todayYear, referenceDate), [i, i + 1]);
+  // TD3 (2×44) — tolerate small trailing `<` filler drift on line 1 and up to 2 noise lines gap.
+  for (let i = 0; i < normalized.length; i += 1) {
+    const raw1 = normalized[i] ?? '';
+    if (!raw1.startsWith('P')) {
+      continue;
+    }
+    const l1 = normalizeMrzNameLineLength(raw1, 44);
+    if (!l1) {
+      continue;
+    }
+    for (let j = i + 1; j <= Math.min(i + 3, normalized.length - 1); j += 1) {
+      const l2 = normalized[j] ?? '';
+      if (l2.length === 44) {
+        consider(parseTd3Pair(l1, l2, todayIso, referenceDate), [i, j]);
+        break;
+      }
     }
   }
 
-  // TD1 (3×30)
-  for (let i = 0; i + 2 < normalized.length; i += 1) {
+  // TD1 (3×30) — tolerate small trailing `<` filler drift on line 3 and small line gaps.
+  for (let i = 0; i < normalized.length; i += 1) {
     const l1 = normalized[i] ?? '';
-    const l2 = normalized[i + 1] ?? '';
-    const l3 = normalized[i + 2] ?? '';
-    if (l1.length === 30 && l2.length === 30 && l3.length === 30) {
-      consider(parseTd1Triple(l1, l2, l3, todayYear, referenceDate), [
-        i,
-        i + 1,
-        i + 2,
-      ]);
+    if (l1.length !== 30) {
+      continue;
+    }
+    for (let j = i + 1; j <= Math.min(i + 3, normalized.length - 1); j += 1) {
+      const l2 = normalized[j] ?? '';
+      if (l2.length !== 30) {
+        continue;
+      }
+      for (let k = j + 1; k <= Math.min(j + 3, normalized.length - 1); k += 1) {
+        const l3 = normalizeMrzNameLineLength(normalized[k] ?? '', 30);
+        if (l3) {
+          consider(parseTd1Triple(l1, l2, l3, todayIso, referenceDate), [
+            i,
+            j,
+            k,
+          ]);
+          break;
+        }
+      }
+      break;
     }
   }
 
@@ -583,21 +689,49 @@ export function parseMrzFromTextLines(
   }
 
   const chosen: { parsed: ParsedMrz; mrzIndices: Set<number> } = best;
-  const nonMrzPrinted = textLines
-    .filter((_, idx) => !chosen.mrzIndices.has(idx))
+  const nonMrzRawLines = textLines.filter(
+    (_, idx) => !chosen.mrzIndices.has(idx)
+  );
+  const nonMrzPrinted = nonMrzRawLines
     .map(foldAsciiLettersUpper)
+    .map(stripPrintedLabel)
+    .filter(Boolean);
+  const nonMrzAlnumTokens = nonMrzRawLines
+    .map(foldAsciiUpper)
+    .join(' ')
+    .split(' ')
     .filter(Boolean);
 
   const reasons = [...chosen.parsed.reasons];
+
   if (nonMrzPrinted.length === 0) {
     addReason(reasons, 'MRZ_NAME_UNVERIFIED_WITH_OCR');
   } else {
-    const exactMatch = nonMrzPrinted.some((ln) =>
-      isTokenSequencePresent(ln, chosen.parsed.fullName)
+    const fullExactMatch = nonMrzPrinted.some(
+      (ln) => ln === chosen.parsed.fullName
     );
-    if (!exactMatch) {
+    const splitMatch =
+      chosen.parsed.surname !== undefined &&
+      chosen.parsed.givenName !== undefined &&
+      (() => {
+        const sIdx = nonMrzPrinted.indexOf(chosen.parsed.surname!);
+        if (sIdx < 0) return false;
+        return nonMrzPrinted.some(
+          (ln, idx) => idx !== sIdx && ln === chosen.parsed.givenName
+        );
+      })();
+    if (!fullExactMatch && !splitMatch) {
       addReason(reasons, 'MRZ_NAME_MISMATCH_OCR');
     }
+  }
+
+  // On TD3 passports, require verbatim printed document number confirmation so
+  // mod-10 blind spots (`G↔6`, `1↔L`, `0↔O/K`, etc.) can never silently accept.
+  if (
+    chosen.parsed.source === 'mrz-td3' &&
+    !nonMrzAlnumTokens.includes(chosen.parsed.documentCode)
+  ) {
+    addReason(reasons, 'MRZ_DOC_NUMBER_UNVERIFIED');
   }
 
   return {

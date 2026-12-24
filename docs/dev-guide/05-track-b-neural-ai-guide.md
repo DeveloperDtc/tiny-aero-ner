@@ -55,7 +55,7 @@ const safeRes = applyDisagreementGuard(ruleRes, aiRes);
 
 ## 4. Thử nhanh trên App Demo & Chạy benchmark
 
-- **App Example bare RN (`packages/example/`):** `cd packages/example && bundle exec pod install --project-directory=ios && yarn ios` (hoặc `yarn android`) → mở app → tab **`Text NER`** → chọn **`Neural AI`** hoặc **`So sánh`** (có sẵn 2 preset mới: **`Paste nhiều tin Zalo`** và **`Gộp chat + bảng + GDS`**; mô hình được nạp khi chọn chế độ neural, gõ phím debounce `150 ms`). Ngoài ra có thêm tab **`Excel`** (tích hợp trong `@datacomvn/tiny-aero-ner`) và **`OCR / ID`** (`@datacomvn/tiny-aero-ner-ocr`).
+- **App Example bare RN (`packages/react-native/example/`):** `cd packages/react-native && yarn example bundle-install && yarn example pod && yarn example ios` (hoặc `yarn example android`) → mở app → tab **`Text NER`** → chọn **`Neural AI`** hoặc **`So sánh`**, hoặc thử trực tiếp tab **`Excel`** và **`OCR / ID`** từ cùng 1 package `@datacomvn/tiny-aero-ner`.
 - **Xem số liệu mới nhất ngay trên terminal (tổng `980` mẫu / `1,762` khách):**
 
 ```bash

@@ -20,15 +20,23 @@ export type IdDocReasonCode =
   | 'CCCD_DOB_MISMATCH'
   | 'MRZ_CHECK_DIGIT_FAILED'
   | 'MRZ_OCR_REPAIRED'
+  | 'MRZ_DOC_NUMBER_UNVERIFIED'
   | 'MRZ_NAME_UNVERIFIED_WITH_OCR'
   | 'MRZ_NAME_MISMATCH_OCR'
+  | 'MRZ_NAME_MALFORMED'
   | 'MRZ_NAME_TRUNCATED'
+  | 'MRZ_SEX_UNVERIFIED'
+  | 'MRZ_EXPIRY_INVALID'
   | 'MRZ_INDEFINITE_EXPIRY_UNVERIFIED'
   | 'MRZ_EXPIRED'
   | 'QR_MRZ_MISMATCH'
+  | 'MULTIPLE_DOCUMENTS'
+  | 'UNSUPPORTED_DOCUMENT_TYPE'
+  | 'INVALID_FLIGHT_DATE'
   | 'DOB_INVALID'
   | 'DOB_OUT_OF_RANGE'
   | 'MODEL_NOT_READY'
+  | 'PLAY_SERVICES_UNAVAILABLE'
   | 'OCR_READ_FAILED';
 
 export interface IdDocField<T> {
@@ -88,4 +96,6 @@ export interface DocumentResult {
   readonly source?: IdDocSource;
   readonly passenger?: IdDocPassenger;
   readonly reasons: readonly IdDocReasonCode[];
+  /** Original 0-based input indices preserved by `scanDocuments` and `dedupeIdDocumentResults`. */
+  readonly sourceIndices?: readonly number[];
 }

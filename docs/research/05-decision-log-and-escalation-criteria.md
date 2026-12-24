@@ -82,16 +82,16 @@ flowchart LR
 
 ## 3. Lộ trình sản phẩm & nghiên cứu đề xuất
 
-### Lộ trình phát hành & Chiến lược đóng gói (`packages/`: `react-native/`, `ocr/`, `example/`)
-- **`@datacomvn/tiny-aero-ner` `1.x` *(release npm `1.0.0`, trên nhánh có `1.0.1`)*:** **Text NER** (chat, paste nhiều tin, bảng text, GDS/PNR) **+ import Excel `.xlsx` thuần TS (`fflate`) tích hợp trực tiếp** (`readPassengersFromXlsx`, **không tách `/excel`**). Subpath `/id-doc` giữ parser QR/MRZ thuần TS (OTA-safe).
+### Lộ trình phát hành & Chiến lược đóng gói (`1` package duy nhất)
+- **`v1` (`1.0.x`, npm hiện có `1.0.0`):** **Text NER** (chat, paste nhiều tin, bảng text, GDS/PNR).
 - **`v1-extend`** *(model `.pnr2` hoán đổi trên `1.x`)*: Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn**.
-- **`@datacomvn/tiny-aero-ner-ocr`** *(companion Nitro tuỳ chọn tại `packages/ocr/`, xem [ADR-008](08-v2-lean-ocr-excel-spec.md))*: **Xử lý ảnh CCCD/Căn cước 2024/hộ chiếu** (nhiều ảnh cùng lúc từ thư viện) bằng Apple Vision / Android ML Kit unbundled. Tách riêng để app chỉ dùng text/Excel tốn **`0 KB` ML Kit**.
+- **`v2` (`2.x`, đang hợp nhất trên nhánh `main` — xem [ADR-008](08-v2-lean-ocr-excel-spec.md)):** **1 package duy nhất `@datacomvn/tiny-aero-ner`** (`packages/react-native/` + `example/` bên trong) gồm **Text NER C++20 + import Excel `.xlsx` (`fflate`, không tách `/excel`) + OCR/QR native siêu nhẹ** (Apple Vision `~0 KB` iOS / Android ML Kit unbundled `~0.46 MB`) + parser QR/MRZ thuần TS (CCCD 2021, Căn cước 2024, hộ chiếu VN & quốc tế).
 - **`v2-extend`** *(model `.pnr2` hoán đổi trên `2.x`)*: Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn** cho luồng `v2`.
-- **Chiến lược phân phối:**
-  - Gói chính `@datacomvn/tiny-aero-ner` luôn chứa sẵn cả text NER và `.xlsx` Excel import (tránh cài thêm `xlsx@0.18.5`).
-  - Duy trì 1 gói chính + đổi khả năng trích xuất (`passengers` vs `extended`) bằng file nhị phân `.pnr2` qua cùng API `loadModel()` + `parse()`, tránh bẫy SemVer của prerelease tag như `^1.0.0-extend` (`1.0.0-extend < 1.0.0`).
+- **Chiến lược phân phối & định hướng phát triển (chốt cuối cùng):**
+  - Hợp nhất toàn bộ vào **1 package npm duy nhất `@datacomvn/tiny-aero-ner`** (không tách riêng gói OCR, không tách `/excel`).
+  - Đổi khả năng trích xuất (`passengers` vs `extended`) bằng file nhị phân `.pnr2` qua cùng API `loadModel()` + `parse()`, tránh bẫy SemVer của prerelease tag như `^1.0.0-extend` (`1.0.0-extend < 1.0.0`).
   - Kiểm tra metadata model trước khi nạp bằng `readPnr2HeaderMeta()` (không cần sửa runtime C++).
-  - App mẫu thống nhất nằm tại `packages/example/` để demo cả 2 package (`Text NER`, `Excel`, `OCR / ID`, `Số liệu`).
+  - App mẫu thống nhất nằm tại `packages/react-native/example/` để demo trọn bộ 4 tab (`Text NER`, `Excel`, `OCR / ID`, `Số liệu`).
 
 ### Ưu tiên nghiên cứu & kiểm định kỹ thuật (theo ROI)
 

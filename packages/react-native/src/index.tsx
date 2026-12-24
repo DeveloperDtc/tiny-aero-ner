@@ -1,12 +1,12 @@
 /**
  * `@datacomvn/tiny-aero-ner`
  *
- * Offline AI passenger extraction library for Vietnamese airline apps
- * (chat, multi-message pastes, and `.xlsx` Excel import) — pure-TS + Nitro C++20.
- *
- * For optional on-device image OCR/QR (CCCD / Căn cước 2024 / passport),
- * install the companion package `@datacomvn/tiny-aero-ner-ocr` so text-only
- * and Excel-only apps pay 0 KB ML Kit overhead.
+ * Offline AI passenger extraction library for Vietnamese airline apps:
+ * - End-to-end C++20 Nitro Text NER (`parse`, `parseAsync`, `loadModel`)
+ * - Built-in pure-TS `.xlsx` Excel import (`readPassengersFromXlsx`)
+ * - OS-native OCR/QR (`scanDocument`, `scanDocuments`, Apple Vision / Android
+ *   ML Kit **unbundled by default** ~0 KB iOS / ~0.46 MB Android)
+ * - Pure-TS identity document parser (`parseIdDocument`, `dedupeIdDocumentResults`)
  *
  * ## Dual-Runtime, Single-Binary Architecture (`PNR2`)
  * Both runtimes consume the same `PNR2` INT8 binary (`v1` ~133 KB or `v2` ~517 KB):
@@ -44,6 +44,47 @@ export type {
   ExcelReasonCode,
   ExcelSheetSummary,
 } from './excel';
+export {
+  computeMrzCheckDigit,
+  dedupeIdDocumentResults,
+  foldAsciiLettersUpper,
+  foldAsciiUpper,
+  inferPassengerType,
+  inspectCccdNumber,
+  parseCccdQr,
+  parseIdDocument,
+  parseMrzFromTextLines,
+  VALID_VN_PROVINCE_CODES,
+} from './id-doc';
+export type {
+  DocumentResult,
+  DocumentScanInput,
+  IdDocField,
+  IdDocFieldStatus,
+  IdDocGender,
+  IdDocPassenger,
+  IdDocPassengerFields,
+  IdDocPassengerType,
+  IdDocReasonCode,
+  IdDocSource,
+  IdDocStatus,
+  ParsedCccdQr,
+  ParsedMrz,
+  ParseIdDocumentOptions,
+} from './id-doc';
+export {
+  getOcrStatus,
+  isOcrAvailable,
+  scanDocument,
+  scanDocuments,
+} from './ocr';
+export type {
+  OcrStatus,
+  RawOcrScanResult,
+  ScanDocumentOptions,
+  ScanDocumentsOptions,
+} from './ocr';
+export type { TinyAeroNerOcr } from './TinyAeroNerOcr.nitro';
 export type { TinyAeroNer } from './TinyAeroNer.nitro';
 export type {
   CreateNerRunnerOptions,

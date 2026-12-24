@@ -1,23 +1,20 @@
 import { NitroModules } from 'react-native-nitro-modules';
 import type { TinyAeroNer } from './TinyAeroNer.nitro';
+import type { TinyAeroNerOcr } from './TinyAeroNerOcr.nitro';
 
 let cachedHybridObject: TinyAeroNer | null = null;
-let resolved = false;
+let cachedOcrHybridObject: TinyAeroNerOcr | null = null;
 
 /**
  * Lazily acquires the shared C++ `TinyAeroNer` Nitro HybridObject on React
- * Native (iOS / Android).
- *
- * Returns `null` when native Nitro bindings are absent (for example inside
- * Expo Go), so callers can safely fall back to `PureTsRunner` using the exact
- * same `PNR2` binary buffer.
+ * Native (iOS / Android). Only caches positive hits so calls before Nitro
+ * finishes bootstrapping never permanently stick on `null`.
  */
 export function getTinyAeroNerHybridObject(): TinyAeroNer | null {
-  if (resolved) {
+  if (cachedHybridObject !== null) {
     return cachedHybridObject;
   }
 
-  resolved = true;
   try {
     cachedHybridObject =
       NitroModules.createHybridObject<TinyAeroNer>('TinyAeroNer');
@@ -26,6 +23,25 @@ export function getTinyAeroNerHybridObject(): TinyAeroNer | null {
   }
 
   return cachedHybridObject;
+}
+
+/**
+ * Lazily acquires the native `TinyAeroNerOcr` Nitro HybridObject (Apple Vision /
+ * Android ML Kit unbundled by default) on React Native (iOS / Android).
+ */
+export function getTinyAeroNerOcrHybridObject(): TinyAeroNerOcr | null {
+  if (cachedOcrHybridObject !== null) {
+    return cachedOcrHybridObject;
+  }
+
+  try {
+    cachedOcrHybridObject =
+      NitroModules.createHybridObject<TinyAeroNerOcr>('TinyAeroNerOcr');
+  } catch {
+    cachedOcrHybridObject = null;
+  }
+
+  return cachedOcrHybridObject;
 }
 
 /**

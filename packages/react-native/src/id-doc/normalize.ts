@@ -88,12 +88,15 @@ export function foldAsciiUpper(input: string): string {
 
 /**
  * Strips Vietnamese diacritics while keeping letters and spaces only.
+ * Apostrophes inside names (`O'CONNOR`) are removed without inserting a space
+ * so printed text matches ICAO 9303 MRZ (`OCONNOR`).
  */
 export function foldAsciiLettersUpper(input: string): string {
   return input
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[Đđ]/g, 'D')
+    .replace(/['’]/g, '')
     .toUpperCase()
     .replace(/[^A-Z\s]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -283,10 +286,7 @@ export function inspectCccdNumber(code: string): CccdInspection {
   const centuryGender = Number(code[3]);
   const yy = Number(code.slice(4, 6));
 
-  if (centuryGender >= 0 && centuryGender <= 3) {
-    const gender: IdDocGender = centuryGender % 2 === 0 ? 'M' : 'F';
-    const birthYear = (centuryGender <= 1 ? 1900 : 2000) + yy;
-    return { validFormat: true, validProvince, gender, birthYear };
-  }
-  return { validFormat: true, validProvince };
+  const gender: IdDocGender = centuryGender % 2 === 0 ? 'M' : 'F';
+  const birthYear = 1900 + Math.floor(centuryGender / 2) * 100 + yy;
+  return { validFormat: true, validProvince, gender, birthYear };
 }
