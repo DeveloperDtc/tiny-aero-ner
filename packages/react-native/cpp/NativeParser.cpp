@@ -932,9 +932,17 @@ ChunkResult parseSingleChunk(Pnr2Engine& engine,
       if (!tType.empty() && tType != ageType) {
         px.type = {"review", ageType, "derived", 0.65, true, tSpan.first, tSpan.second, {"PAX_TYPE_AGE_MISMATCH"}, {tType}};
       } else {
+        const int cccdYear = (d.hasDoc && d.doc.parsed.docType == "CCCD") ? d.doc.parsed.cccdBirthYear : 0;
+        const bool cccdSameAgeType =
+            cccdYear > 0 &&
+            inferPaxTypeFromDob(std::to_string(cccdYear) + "-01-01", flightDateIso, todayIso) == ageType &&
+            inferPaxTypeFromDob(std::to_string(cccdYear) + "-12-31", flightDateIso, todayIso) == ageType;
         std::vector<std::string> tReasons;
         if (px.birthday.status == "review") {
-          for (const auto& r : px.birthday.reasons) addUnique(tReasons, r);
+          for (const auto& r : px.birthday.reasons) {
+            if (r == "CCCD_DOB_MISMATCH" && cccdSameAgeType) continue;
+            addUnique(tReasons, r);
+          }
         }
         px.type = {tReasons.empty() ? "accepted" : "review", ageType, "derived",
                    tReasons.empty() ? 0.98 : 0.65, true,

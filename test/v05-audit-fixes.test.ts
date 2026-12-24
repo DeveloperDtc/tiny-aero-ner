@@ -287,5 +287,22 @@ describe('v0.5 audit fixes (Opus 5.6 + Gemini 4 Neon)', () => {
     const tbl0015 = parsePassengers('STT\tHọ tên\tNgày sinh\n1\tNguyễn Văn An\t0015-03-2k5', OPTS);
     assert.equal(tbl0015.passengers[0].fields.birthday.value, undefined);
     assert.ok(tbl0015.passengers[0].warnings.includes('INVALID_DOB'));
+
+    // CCCD_DOB_MISMATCH keeps `type` accepted when both DOB & CCCD year yield the same pax type (`ADT`),
+    // and keeps `type` in review when they could differ (`ADT` 2013 vs `CHD` 2015).
+    const sameType = parsePassengers(
+      'Họ và tên: Đỗ Minh Tuấn\nGiới tính: Nam\nNgày sinh: 12 tháng 9 năm 2k\nSố CCCD: 036089112233',
+      OPTS,
+    );
+    assert.equal(sameType.passengers[0].fields.birthday.status, 'review');
+    assert.equal(sameType.passengers[0].fields.documentCode.status, 'review');
+    assert.equal(sameType.passengers[0].fields.type.status, 'accepted');
+    assert.equal(sameType.passengers[0].fields.type.value, 'ADT');
+    const diffType = parsePassengers(
+      'Họ và tên: Trần Minh Khang\nGiới tính: Nam\nNgày sinh: 15/03/2013\nSố CCCD: 001215123456',
+      OPTS,
+    );
+    assert.equal(diffType.passengers[0].fields.type.status, 'review');
+    assert.ok(diffType.passengers[0].fields.type.reasons.includes('CCCD_DOB_MISMATCH'));
   });
 });

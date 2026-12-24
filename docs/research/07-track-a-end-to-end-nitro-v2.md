@@ -90,8 +90,32 @@ Toàn bộ phần C++20 (`Tokenizer`, `Pnr2Engine`, `NativeParser`, `HybridTinyA
 
 ---
 
-## 6. Bước tiếp theo khuyến nghị
+## 6. Nâng cấp **`v3.1`** *(cập nhật hiện hành trên `models/hiersepcnn-v2/model.pnr2`)*
+
+Sau khi phát hiện `v3` (`seed 13`) giảm `-56%` khách ảo nhưng làm rớt `38` CCCD/Passport đứng trần trên `sealed_v1`, hai phiên chẩn đoán độc lập (`claude-opus-5-6` & `gemini-4-neon`) đồng thuận **4 nguyên nhân gốc ở dữ liệu & chọn checkpoint** (0 vá `if-else`/regex ngoài model):
+
+1. **Va chạm đầu số SĐT (`genPhone`) vs mã tỉnh CCCD (`079` TP.HCM, `038`, `086`):** mở rộng `genPhone()` từ `7 → 34` đầu số thật và nâng trọng số mã tỉnh phổ biến (`079: 2,192` CCCD vs `122` SĐT).
+2. **`PP <số hộ chiếu>` không dấu `:` là `0/738` mẫu train:** bổ sung dạng không `:` (`905` mẫu) và `' pp '`/`' PP '` trong chat.
+3. **Thiếu `<DOB> <CCCD trần cách khoảng trắng>`, hộ chiếu 8 ký tự (`B9988776`), và `CK <tiền>d`:** nâng `<DOB> <DOC>` từ `592 → 2,194` mẫu, bổ sung độ dài hộ chiếu `7/8`, và thêm `456` mẫu `CK <tiền>d` (`O`).
+4. **Điểm mù `dev_lno_lto` & chọn checkpoint:** thêm `single_line_delim` vào `dev_mixed`, bổ sung `--init`, `--save-last`, và log riêng `DOC_F1`/`DOB_F1` trong [`neural/train.py`](../../neural/train.py). Fine-tune `v3.1` từ `v3` (`2` epochs, `lr=5e-4`, `--save-last`), **SHA-256:** `8723985d47aa2f0b51a4553b17bbc99360d265dfcc272b2da9ca51f4e18c407a` (`529,188 B`).
+
+| Bộ benchmark (`msgs`) | `v2` PEM / FAR / Ph / Miss | **`v3.1`** PEM / ValPEM / DEM / Cnt / FAR / Ph / Miss |
+|---|---:|---:|
+| **`test_neon`** (`100`) | `73.8% / 4.58% / 19 / 1` | **`74.3%`** `/ 83.8% / 98.6% /` **`90.0% / 3.03% / 9`** `/ 2` |
+| **`sealed_v1`** (`300`) | `56.6% / 3.08% / 13 / 3` | **`58.2% / 87.8% / 92.7% / 96.0% / 2.18% / 9 / 3`** |
+| **`sealed_v2`** (`300`) | `68.0% / 3.44% / 16 / 6` | **`70.9% / 88.7% / 95.7% / 96.0% / 2.37% / 7 / 5`** |
+| **`multi_msg_paste`** (`120`) | `75.9% / 5.37% / 19 / 0` | **`78.7% / 85.2% / 93.3% / 100.0% / 2.27% / 0 / 0`** |
+| **`opus_hard_cases`** (`80`) | `39.4% / 23.99% / 104 / 3` | **`40.6% / 58.8% / 88.2% / 50.0% / 18.92% / 77 / 1`** |
+| **`neon_hard_cases`** (`80`) | `56.0% / 13.72% / 69 / 2` | `52.6% / 70.3% /` **`91.6% / 65.0% / 8.85% / 32 / 2`** |
+| **`neon_vn_shorthand`** (`60`) | `77.7% / 4.37% / 12 / 0` | **`79.3%`** `/ 91.7% / 98.8% /` **`95.0% / 1.97% / 4 / 0`** |
+| **TỔNG (`1,040` tin)** | **`Ph = 252 · Miss = 15`** | **`Ph = 138 (-45%) · Miss = 13`** *(FAR giảm **7/7**, Cnt tăng **7/7**, PEM tăng **6/7**)* |
+
+*(Tất cả 8 probe mục tiêu đều đạt: `056098190112`, `B9988776`, `079090120222`, `PP P8172635` đều `accepted`; `sn 2k5` → `date_non_dob`; `CK 7350000d` bỏ qua sạch. Lưu ý: vẫn cần `200–500` tin nhắn đại lý thật để kiểm định độc lập trước khi thay thế `Rule v0.5` làm mặc định.)*
+
+---
+
+## 7. Bước tiếp theo khuyến nghị
 
 1. **Thu thập 200–500 tin nhắn đại lý thật đã consent & ẩn danh** làm tập `real_heldout` để đo chính xác độ khái quát hóa (đặc biệt tỷ lệ `Ph` và `FAR`).
 2. **Đo release build (`-O3` / Hermes release)** trên thiết bị Android tầm thấp thật.
-3. **Không nhồi thêm heuristic/regex** vào `NativeParser.cpp`; dùng dữ liệu thật để giảm `Ph` và tinh chỉnh thế hệ `v3`.
+3. **Không nhồi thêm heuristic/regex** vào `NativeParser.cpp`; dùng dữ liệu thật để tiếp tục cải thiện model.

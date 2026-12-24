@@ -69,6 +69,22 @@ export function isFlightDateBoundaryRisk(dobIso: string, todayIso: string): bool
   return (dobMs >= b2Lo && dobMs <= b2Hi) || (dobMs >= b12Lo && dobMs <= b12Hi);
 }
 
+/**
+ * True when EVERY calendar day in `cccdBirthYear` maps to the exact same `ageType`
+ * (e.g. `1989` vs `2000` are both unambiguously `ADT` on `2026-06-15`).
+ */
+function cccdYearMatchesAgeType(
+  cccdBirthYear: number | undefined,
+  ageType: PaxTypeCode,
+  flightDateIso: string,
+  todayIso: string,
+): boolean {
+  if (!cccdBirthYear) return false;
+  const lo = inferPaxTypeFromDob(`${cccdBirthYear}-01-01`, flightDateIso, todayIso);
+  const hi = inferPaxTypeFromDob(`${cccdBirthYear}-12-31`, flightDateIso, todayIso);
+  return lo === ageType && hi === ageType;
+}
+
 function missingField<T>(): FieldResult<T> {
   return { status: 'missing', reasons: [] };
 }
@@ -312,7 +328,13 @@ export function validateAndBuildPassenger(
       if (isColumnPaste) tReasons.push('COLUMN_PASTE_REVIEW');
       if (isAssignAmb) tReasons.push('ASSIGNMENT_AMBIGUOUS');
       if (missingFlightDateBoundaryRisk) tReasons.push('LOW_CONFIDENCE');
-      if (fields.birthday.status === 'review') tReasons.push(...fields.birthday.reasons);
+      if (fields.birthday.status === 'review') {
+        const sameAgeType = cccdYearMatchesAgeType(cccdBirthYear, ageType, flightDateIso, todayIso);
+        for (const r of fields.birthday.reasons) {
+          if (r === 'CCCD_DOB_MISMATCH' && sameAgeType) continue;
+          tReasons.push(r);
+        }
+      }
       fields.type = makeField(
         ageType,
         tReasons.length > 0 ? 'review' : 'accepted',

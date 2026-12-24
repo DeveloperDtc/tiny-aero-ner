@@ -503,13 +503,19 @@ export function tryParseTable(
       if (paxType) fields.type = { status: 'review', value: paxType, source: 'rule', confidence: 0.55, span: sp, reasons: ['DOB_OUT_OF_RANGE'] };
     } else if (ageType) {
       const mismatch = paxType && paxType !== ageType && !(legacyChild && (ageType === 'CHD' || ageType === 'INF'));
+      const cccdSameAgeType =
+        !!cccdBirthYear &&
+        inferPaxTypeFromDob(`${cccdBirthYear}-01-01`, flightDateIso, todayIso) === ageType &&
+        inferPaxTypeFromDob(`${cccdBirthYear}-12-31`, flightDateIso, todayIso) === ageType;
+      const filteredDobReasons = dobReasons.filter(r => !(r === 'CCCD_DOB_MISMATCH' && cccdSameAgeType));
+      const tReasons = mismatch ? ['PAX_TYPE_AGE_MISMATCH' as ReasonCode] : filteredDobReasons;
       fields.type = {
-        status: mismatch || dobReasons.length ? 'review' : 'accepted',
+        status: tReasons.length ? 'review' : 'accepted',
         value: ageType,
         source: 'derived',
-        confidence: mismatch ? 0.65 : 0.98,
+        confidence: tReasons.length ? 0.65 : 0.98,
         span: sp,
-        reasons: mismatch ? ['PAX_TYPE_AGE_MISMATCH'] : dobReasons,
+        reasons: tReasons,
       };
     } else if (paxType) {
       fields.type = {

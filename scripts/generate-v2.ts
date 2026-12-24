@@ -281,15 +281,32 @@ function genDateStr(rng: () => number, yearMin: number, yearMax: number): string
     m = 1 + Math.floor(rng() * 12);
     d = 1 + Math.floor(rng() * 28);
   }
+  const fmt2k = (yr: number): string => {
+    const s = yr - 2000;
+    const k = chance(rng, 0.25) ? 'K' : 'k';
+    if (s === 0) return chance(rng, 0.75) ? `2${k}` : `2${k}0`;
+    if (s < 10 && chance(rng, 0.25)) return `2${k}0${s}`;
+    return `2${k}${s}`;
+  };
   const r = rng();
+  if (y >= 2000 && r < 0.16) {
+    const yk = fmt2k(y);
+    const rr = rng();
+    if (rr < 0.35) return `${pad2(d)}/${pad2(m)}/${yk}`;
+    if (rr < 0.55) return `${d}/${m}/${yk}`;
+    if (rr < 0.72) return `${pad2(d)}-${pad2(m)}-${yk}`;
+    if (rr < 0.87) return `${pad2(d)}.${pad2(m)}.${yk}`;
+    return `${d} tháng ${m} năm ${yk}`;
+  }
   if (r < 0.36) return `${pad2(d)}/${pad2(m)}/${y}`;
   if (r < 0.48) return `${d}/${m}/${y}`;
   if (r < 0.56) return `${d}/${m}/${String(y).slice(2)}`;
   if (r < 0.66) return `${pad2(d)}-${pad2(m)}-${y}`;
   if (r < 0.76) return `${pad2(d)}.${pad2(m)}.${y}`;
   if (r < 0.84) return `${y}-${pad2(m)}-${pad2(d)}`;
-  if (r < 0.92) return `${pad2(d)}${MONTHS_EN[m - 1]}${y}`;
-  if (r < 0.96) return `${pad2(d)}${MONTHS_EN[m - 1]}${String(y).slice(2)}`;
+  if (r < 0.91) return `${pad2(d)}${MONTHS_EN[m - 1]}${y}`;
+  if (r < 0.95) return `${pad2(d)}${MONTHS_EN[m - 1]}${String(y).slice(2)}`;
+  if (r < 0.975) return `${d} tháng ${m} năm ${String(y).slice(2)}`;
   return `${d} tháng ${m} năm ${y}`;
 }
 
@@ -342,7 +359,10 @@ const ZALO_CLOSERS = [
 function genDocStr(rng: () => number): string {
   const r = rng();
   if (r < 0.62) {
-    const prov = String(1 + Math.floor(rng() * 96)).padStart(3, '0');
+    // Upweight real high-frequency provinces that overlap VN mobile prefixes (079 TP.HCM, 038, 086, 001, 031, 048)
+    const prov = chance(rng, 0.35)
+      ? pick(rng, ['079', '079', '001', '038', '086', '031', '048'])
+      : String(1 + Math.floor(rng() * 96)).padStart(3, '0');
     const cd = Math.floor(rng() * 4);
     const yy = pad2(Math.floor(rng() * 99));
     const tail = String(Math.floor(rng() * 1_000_000)).padStart(6, '0');
@@ -352,7 +372,8 @@ function genDocStr(rng: () => number): string {
   if (r < 0.80) {
     const letters = ['C', 'B', 'N', 'E', 'K', 'P', 'AB', 'PA', 'M'];
     const l = pick(rng, letters);
-    const len = l === 'P' && chance(rng, 0.25) ? 7 : l.length === 2 ? 7 : 8;
+    // Cover both 8-char VN passports (`B9988776`: 1 letter + 7 digits) and 9-char (`C12345678`)
+    const len = l.length === 2 ? 7 : chance(rng, 0.5) ? 7 : 8;
     const digs = String(Math.floor(rng() * 9 * 10 ** (len - 1)) + 10 ** (len - 1)).slice(0, len);
     return `${l}${digs}`;
   }
@@ -373,8 +394,15 @@ function genDocStr(rng: () => number): string {
   return String(Math.floor(rng() * 900_000_000) + 100_000_000);
 }
 
+const VN_PHONE_PREFIXES = [
+  '032', '033', '034', '035', '036', '037', '038', '039',
+  '056', '058', '059', '070', '076', '077', '078', '079',
+  '081', '082', '083', '084', '085', '086', '087', '088', '089',
+  '090', '091', '092', '093', '094', '096', '097', '098', '099',
+];
+
 function genPhone(rng: () => number): string {
-  const pfx = pick(rng, ['090', '091', '098', '097', '038', '079', '086']);
+  const pfx = pick(rng, VN_PHONE_PREFIXES);
   const rest = String(Math.floor(rng() * 10_000_000)).padStart(7, '0');
   return chance(rng, 0.35) ? `${pfx}.${rest.slice(0, 3)}.${rest.slice(3)}` : `${pfx}${rest}`;
 }
@@ -566,30 +594,31 @@ function buildSample(
   if (layoutMode === 'lto') {
     family = pick(rng, ['labeled_block_rev', 'table_csv_split', 'bracket_inline'] as const);
   } else if (layoutMode === 'dev_mixed') {
-    // Honest balanced dev set: held-out layouts + Zalo prose + negatives + column_paste + 10% multi_msg_paste
+    // Honest balanced dev set: held-out layouts + single_line_delim (bare DOC) + Zalo prose + negatives
     const r = rng();
     if (r < 0.08) family = 'zero_pax_chat';
     else if (r < 0.12) family = 'contact_only';
-    else if (r < 0.26) family = 'labeled_block_rev';
-    else if (r < 0.39) family = 'table_csv_split';
-    else if (r < 0.52) family = 'bracket_inline';
-    else if (r < 0.72) family = 'inline_prose';
-    else if (r < 0.84) family = 'multi_msg_paste';
-    else if (r < 0.90) family = 'gds_pnr';
+    else if (r < 0.24) family = 'single_line_delim';
+    else if (r < 0.35) family = 'labeled_block_rev';
+    else if (r < 0.48) family = 'table_csv_split';
+    else if (r < 0.58) family = 'bracket_inline';
+    else if (r < 0.75) family = 'inline_prose';
+    else if (r < 0.85) family = 'multi_msg_paste';
+    else if (r < 0.91) family = 'gds_pnr';
     else family = 'column_paste';
   } else {
-    // Track A pure end-to-end v2 mix (adds native GDS PNR + diverse chat/email headers + 2024-2026 infant DOBs!)
+    // Track A v3.1 mix (keeps 19% zero-pax for low Ph, restores bare space-separated DOC density)
     const r = rng();
-    if (r < 0.08) family = 'zero_pax_chat';
-    else if (r < 0.12) family = 'contact_only';
-    else if (r < 0.14) family = 'noisy_header_only';
-    else if (r < 0.30) family = 'single_line_delim';
-    else if (r < 0.49) family = 'inline_prose';
-    else if (r < 0.59) family = 'labeled_block';
-    else if (r < 0.65) family = 'table_tsv';
-    else if (r < 0.70) family = 'table_pipe';
-    else if (r < 0.76) family = 'table_split';
-    else if (r < 0.82) family = 'column_paste';
+    if (r < 0.12) family = 'zero_pax_chat';
+    else if (r < 0.17) family = 'contact_only';
+    else if (r < 0.19) family = 'noisy_header_only';
+    else if (r < 0.37) family = 'single_line_delim';
+    else if (r < 0.54) family = 'inline_prose';
+    else if (r < 0.62) family = 'labeled_block';
+    else if (r < 0.67) family = 'table_tsv';
+    else if (r < 0.72) family = 'table_pipe';
+    else if (r < 0.78) family = 'table_split';
+    else if (r < 0.83) family = 'column_paste';
     else if (r < 0.93) family = 'multi_msg_paste';
     else family = 'gds_pnr';
   }
@@ -615,6 +644,14 @@ function buildSample(
       `Đã chuyển cọc vào STK ${String(100000 + Math.floor(rng() * 899999))}${String(100000 + Math.floor(rng() * 899999))}, tổng tiền 4.200.000đ, mã giao dịch #884422`,
       `Kiểm tra giúp trạng thái PNR 8H7K2M chuyến ${genRoute(rng)} ngày ${genDateStr(rng, 2026, 2026)}`,
       `Hóa đơn điện tử MST cá nhân ${String(100000 + Math.floor(rng() * 899999))}${String(100000 + Math.floor(rng() * 899999))}, gửi về mail kế toán nhé`,
+      `Xin chào phòng vé, đoàn bên mình chưa mang giấy tờ, mai gửi sau nhé`,
+      `Thêm 2k phí SMS hay để em gửi mail tổng hợp lịch bay luôn ạ?`,
+      `Khách hỏi vé khoảng 2tr5 cho nhóm bạn trẻ đi cuối tuần, có trẻ sn 2k17 và em bé 2k24 đi kèm thì tính giá sao`,
+      `Lịch bay chiều tối hôm nay đổi sang sáng mai được không em?`,
+      `Đã nhận được mặt vé, cảm ơn team rất nhiều nhé`,
+      `Đào tạo nội bộ phòng kinh doanh nên đổi lịch họp, tạm giữ booking giúp mình`,
+      `Chưa chốt danh sách, tầm chiều nay khách gửi đủ căn cước rồi nhắn lại`,
+      `Gửi báo giá tách riêng người lớn và trẻ em giúp chị, cả tiền hành lý nhé`,
     ];
     tb.add(applyTextStyle(pick(rng, msgs), style));
     for (const m of tb.text.matchAll(/\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[A-Z]{3}\d{2,4}\b/gi)) {
@@ -652,12 +689,19 @@ function buildSample(
       if (p > 0) tb.add('\n');
       if (chance(rng, 0.55)) tb.add(`${p + 1}. `);
       if (chance(rng, 0.14)) tb.add(applyTextStyle(pick(rng, ['tên ', 'hành khách ', 'sếp ', 'khách ']), style));
-      const sep = pick(rng, [', ', ' - ', ' ', ' | ']);
+      const sep = pick(rng, [' ', ' ', ', ', ' - ', ' | ']);
       const titlePos = rng();
       const title = chance(rng, 0.12) ? pick(rng, ZALO_SHORT_TITLES) : pick(rng, TITLES);
       const name = genName(rng, nameSplit);
       const hasDob = chance(rng, 0.9);
-      const hasDoc = chance(rng, 0.78);
+      const hasDoc = chance(rng, 0.86);
+      const dobBeforeName = hasDob && chance(rng, 0.12);
+      const yearOnlyDob = hasDob && !dobBeforeName && chance(rng, 0.06);
+      if (dobBeforeName) {
+        if (chance(rng, 0.25)) tb.add(applyTextStyle(`${pick(rng, dobLabels)} `, style));
+        tb.addSpan(applyTextStyle(genDateStr(rng, 1965, 2024), style), 'DOB', p);
+        tb.add(sep === ' ' ? ' | ' : sep);
+      }
       if (titlePos < 0.35) {
         tb.addSpan(applyTextStyle(title.text, style), 'TITLE', p, { titleGender: title.gender, titleType: title.type });
         tb.add(sep === ' ' ? ' ' : sep);
@@ -672,20 +716,32 @@ function buildSample(
         tb.add(sep);
         addDistractorDate(rng, tb, style, chance(rng, 0.45));
       }
-      if (hasDob) {
-        tb.add(sep);
-        if (chance(rng, 0.32)) tb.add(applyTextStyle(`${pick(rng, dobLabels)} `, style));
-        tb.addSpan(applyTextStyle(genDateStr(rng, 1960, 2024), style), 'DOB', p);
+      if (hasDob && !dobBeforeName) {
+        if (yearOnlyDob) {
+          tb.add(sep);
+          const yShort = chance(rng, 0.55)
+            ? `2${chance(rng, 0.2) ? 'K' : 'k'}${chance(rng, 0.2) ? '' : Math.floor(rng() * 25)}`
+            : String(1970 + Math.floor(rng() * 45)).slice(2);
+          if (chance(rng, 0.90)) tb.add(applyTextStyle(`${pick(rng, ['sn ', 'sinh ', 'sinh năm '])}`, style));
+          tb.addSpan(yShort, 'DATE_OTHER', -1);
+        } else {
+          tb.add(sep);
+          if (chance(rng, 0.32)) tb.add(applyTextStyle(`${pick(rng, dobLabels)} `, style));
+          tb.addSpan(applyTextStyle(genDateStr(rng, 1960, 2024), style), 'DOB', p);
+        }
       }
-      // Adjacent phone number as O (prevents phones from being tagged DOC!)
-      if (chance(rng, 0.14)) {
+      // Adjacent phone number as O (prevents phones from being tagged DOC without overwhelming bare CCCDs!)
+      if (chance(rng, 0.08)) {
         tb.add(sep);
-        if (chance(rng, 0.5)) tb.add(applyTextStyle('ĐT ', style));
+        if (chance(rng, 0.65)) tb.add(applyTextStyle('ĐT ', style));
         tb.add(genPhone(rng));
       }
       if (hasDoc) {
         tb.add(sep);
-        if (chance(rng, 0.38)) tb.add(applyTextStyle(`${pick(rng, docLabels)} `, style));
+        if (chance(rng, 0.35)) {
+          const lbl = pick(rng, docLabels);
+          tb.add(applyTextStyle(`${chance(rng, 0.5) ? lbl : lbl.replace(/:$/, '')} `, style));
+        }
         tb.addSpan(applyTextStyle(genDocStr(rng), style), 'DOC', p);
       }
       // Trailing title AFTER DOB/DOC (e.g. `TRINH GIA HUY 14/02/1987 CCCD ... Ms`)
@@ -703,6 +759,8 @@ function buildSample(
         const dTail = pick(rng, [
           ` ma don #${100000 + Math.floor(rng() * 899999)}`,
           ` gia ${(1 + Math.floor(rng() * 4))}${pad2(Math.floor(rng() * 99))}0000d`,
+          ` CK ${(1 + Math.floor(rng() * 9))}${pad2(Math.floor(rng() * 99))}0000d`,
+          ` chuyen khoan ${(1 + Math.floor(rng() * 9))}${pad2(Math.floor(rng() * 99))}0000d`,
           ` ${20 + Math.floor(rng() * 45)} tuoi ghe ${1 + Math.floor(rng() * 35)}A`,
           ` 84${pick(rng, ['90', '91', '98', '97'])}${String(1000000 + Math.floor(rng() * 8999999))}`,
           ` tien ve 1.850.000`,
@@ -780,8 +838,11 @@ function buildSample(
         tb.add(' ');
         tb.add(genPhone(rng));
       }
-      if (chance(rng, 0.65)) {
-        tb.add(applyTextStyle(pick(rng, [' cccd ', ' cmnd ', ' cc ', ', hc ', ', hộ chiếu ', ' passport ']), style));
+      if (chance(rng, 0.72)) {
+        const docCue = chance(rng, 0.30)
+          ? pick(rng, [' ', ' ', ', ', ' - '])
+          : pick(rng, [' cccd ', ' cmnd ', ' cc ', ', hc ', ', hộ chiếu ', ' passport ', ' pp ']);
+        tb.add(applyTextStyle(docCue, style));
         tb.addSpan(applyTextStyle(genDocStr(rng), style), 'DOC', p);
       }
       if (chance(rng, 0.12)) {
@@ -1052,8 +1113,11 @@ function buildSample(
         }
         tb.add(applyTextStyle(pick(rng, [' sinh ', ' ns ', ' sn ', ' - ', ', ']), style));
         tb.addSpan(genDateStr(rng, 1965, 2025), 'DOB', p);
-        if (chance(rng, 0.78)) {
-          tb.add(applyTextStyle(pick(rng, [' CCCD ', ' cccd ', ' HC: ', ' Passport: ', ' - HC ']), style));
+        if (chance(rng, 0.80)) {
+          const docCue = chance(rng, 0.30)
+            ? pick(rng, [' ', ' ', ', ', ' - '])
+            : pick(rng, [' CCCD ', ' cccd ', ' HC: ', ' HC ', ' Passport: ', ' PP ', ' - HC ']);
+          tb.add(applyTextStyle(docCue, style));
           tb.addSpan(genDocStr(rng), 'DOC', p);
         }
         if (chance(rng, 0.25)) {
@@ -1074,6 +1138,7 @@ function buildSample(
         tb.add(applyTextStyle(pick(rng, [
           `Xong báo giá qua sđt ${genPhone(rng)} nha, không cần hành lý`,
           `Cảm ơn bạn, xuất vé gửi mail ${genPhone(rng)} nhé`,
+          `Xong báo anh CK ${(1 + Math.floor(rng() * 9))}${pad2(Math.floor(rng() * 99))}0000d nhé`,
           `Giữ chỗ giúp mình trước ${genTime(rng)} nha`,
         ]), style));
       }
