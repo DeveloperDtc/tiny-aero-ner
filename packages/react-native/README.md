@@ -137,7 +137,7 @@ console.log({ isExtended, passengers: result.passengers });
 `package.json` targets the public npm registry (`"publishConfig": { "registry": "https://registry.npmjs.org/" }`) with:
 
 ```sh
-yarn prepare && yarn publish   # runs: npm publish --access public
+yarn prepare && yarn release   # runs: npm publish --access public
 ```
 
 Ensure you are authenticated to npm locally or in CI (never commit tokens to the repository).
