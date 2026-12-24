@@ -1,6 +1,6 @@
 import type { ModelCapability, ModelVariant, Pnr2HeaderMeta } from './types';
 
-export const PACKAGE_VERSION = '1.0.1';
+export const PACKAGE_VERSION = '2.0.0';
 
 const VALID_CAPABILITIES = new Set<string>([
   'passengers',

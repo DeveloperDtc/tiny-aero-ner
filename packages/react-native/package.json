@@ -1,6 +1,6 @@
 {
   "name": "@datacomvn/tiny-aero-ner",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "description": "Offline AI passenger extraction library for Vietnamese airline apps (Text NER C++20, built-in .xlsx Excel import, and OS-native Vision / ML Kit OCR & QR).",
   "main": "./lib/module/index.js",
   "types": "./lib/typescript/src/index.d.ts",

@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes to `@datacomvn/tiny-aero-ner` are documented in this file.
+
+## [2.0.0] - 2026-12-24
+
+First unified release combining **Text NER (C++20)**, **built-in `.xlsx` Excel import (`fflate`)**, **OS-native Vision / ML Kit unbundled OCR & QR**, and the **pure-TS identity document parser (`/id-doc`)** in a single npm package.
+
+### Added
+- **Built-in `.xlsx` Excel reader (pure-TS + `fflate`, exported directly from main entrypoint — no `/excel` subpath):** `readPassengersFromXlsx`, `inferExcelColumns`, `decodeXlsxWorkbook`, `excelSerialToIsoDate`, `XlsxReadError`. Supports `sharedStrings`, `inlineStr`, `1900`/`1904` serial dates (incl. Lotus leap-year bug), zip-bomb guards, contact-column denylisting, split-name column joining (`Họ | Đệm | Tên`, `First | Last`), `needs_mapping` override, and strict leading-zero CCCD cross-validation.
+- **Built-in OS-native OCR & QR (`scanDocument`, `scanDocuments`, `getOcrStatus`, `isOcrAvailable`):**
+  - iOS: Apple Vision (`~0 KB` model), single-pass EXIF-aware decode (`CGImageSourceCreateThumbnailAtIndex`), safe `file://` URL handling, `autoreleasepool`.
+  - Android: Google ML Kit **unbundled Play Services only** (`~0.46 MB` total; no bundled ML Kit models, no empty `DEPENDENCIES` `<meta-data>`), single-matrix EXIF rotation+scale (fixed `TRANSPOSE`/`TRANSVERSE`), `GoogleApiAvailability` + `ModuleInstallClient` status checks, atomic ref-counted bitmap recycling, and R8 `consumer-rules.pro`.
+  - QR-only **3× upscale fallback** (capped at `3072 px`) for `320–1799 px` images on both iOS and Android (fixes dense CCCD QR misses on `960–1300 px` Safari/Zalo images).
+  - Sequential multi-photo batching with `onProgress`, `3200 px` retry (including after `ocr-text` fallback) with ranked result selection, and zero PII logging.
+- **Pure-TS identity document parser (`parseIdDocument`, `dedupeIdDocumentResults`, also exported at `@datacomvn/tiny-aero-ner/id-doc`):**
+  - CCCD chip (2021) & Thẻ Căn cước (2024) QR (`>= 7` positional fields preserving `||`, exposes `issueDate` from slot `[6]`, never leaks extra fields `7+` or residential address).
+  - ICAO 9303 MRZ TD1 (Vietnamese 12-digit CCCD only; non-`VNM` TD1 → `UNSUPPORTED_DOCUMENT_TYPE`) & TD3 (`7/3/1` check digits, max 1-char repair always `review`, OCR name & printed passport number cross-check, split-fragment joining, `<+` filler drift tolerance, `1DVNM`/`LDVNM` prefix repair always `review`).
+  - Legacy 9-digit CMND rejection (`CMND_NO_LONGER_VALID`).
+  - Printed-text fallback (`ocr-text`, always `review` / `PRINTED_TEXT_FALLBACK`) for Vietnamese CCCD / Thẻ Căn cước front & back (excludes CMND, driving licences, and passports), extracting `nationality`, `issueDate`, `issuePlace` (`Bộ Công an` / `Cục Cảnh sát QLHC về TTXH`), `expiryDate`, and `placeOfOrigin`.
+  - Per-field provenance: optional printed enrichments keep field-level `status: 'review'` even on verified QR/MRZ cards; strict 2-photo unkeyed back-side merge prevents cross-card contamination.
+  - Real-world MRZ chevron-noise repair: when TD1 line 3 misreads `<` as `K` (e.g. `NGOK MINHKHAI`) while ID/DOB/sex match the front printed card, adopts the clean printed name (`NGO MINH HAI`) marked `review`.
+- **Text NER async API:** `parseAsync()` running on Nitro's background thread pool.
+- **Example app (`packages/react-native/example/`):** 4 tabs (`Text NER`, `Excel`, `OCR / ID`, `Số liệu`), real multi-photo/camera pickers (`react-native-image-picker`), real `.xlsx` picker (`@react-native-documents/picker`), and `build:android:release` script.
+
+### Fixed
+- **iOS Vision text-line order:** fixed inverted Y-sort (`b.midY - a.midY` → descending `midY`) and switched both iOS and Android to strictly transitive row-grouped sorting (prevents TimSort `IllegalArgumentException` crashes).
+- **Android RN Gradle codegen duplicate dex classes:** scoped `react { jsRootDir = file("../src") }` and disabled unused codegen tasks in `android/build.gradle` so Nitro-only builds never emit duplicate `RNCSafeAreaProviderManagerInterface` / `NativeDocumentPicker` classes.
+- **Text NER (`v1.0.1` fixes included in `2.0.0`):** routed `NitroRunner.infer()` through `parse()` (never leaking `review` values into accepted data) and guarded Trà Vinh `084…` CCCD numbers from being swallowed by the `84…` phone rule.
+- **Printed-text parsing edge cases:** prevented `"Nam"` in `"Việt Nam"` from flipping female gender to `'M'`, handled `Có giá trị đến22/02/2031` (no space before date, Hermes-safe), handled `NATIONALIY VIET NAM` typo, prevented Thẻ Căn cước 2024 `Ngày, tháng, năm sinh / hết hạn` from leaking into `issueDate`, rejected `Personal identification number` from triggering back-side metadata, and keyed CCCDs solely on `documentCode`.
+
+### Security & Privacy
+- Zero custom ONNX/TFLite/Hugging Face OCR models.
+- Never feeds raw ID-document OCR text into `model.pnr2`.
+- Zero logging of QR payloads, MRZ lines, or PII in native or JS code.
+- Reads untrusted `.xlsx` files with pure-TS + `fflate` (not `xlsx@0.18.5`).
+
+## [1.0.0] - 2026-12-23
+
+- Initial published release of `@datacomvn/tiny-aero-ner` with end-to-end C++20 Nitro Text NER (`parse()`, `loadModel()`, `readPnr2HeaderMeta()`).
