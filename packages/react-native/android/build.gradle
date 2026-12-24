@@ -27,6 +27,21 @@ apply from: '../nitrogen/generated/android/datacomvn_tinyaeroner+autolinking.gra
 
 apply plugin: "com.facebook.react"
 
+// Nitro-only library (no TurboModule/Fabric specs): prevent RN Gradle Plugin codegen
+// from scanning `../` (which includes `example/node_modules` and `node_modules`) and
+// emitting duplicate Java classes such as `RNCSafeAreaProviderManagerInterface`.
+react {
+  jsRootDir = file("../src")
+  libraryName = "DatacomvnTinyAeroNerSpecs"
+}
+
+tasks.matching {
+  it.name == "generateCodegenSchemaFromJavaScript" ||
+  it.name == "generateCodegenArtifactsFromSchema"
+}.configureEach {
+  enabled = false
+}
+
 android {
   namespace "com.margelo.nitro.datacomvn.tinyaeroner"
 
