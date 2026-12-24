@@ -467,3 +467,531 @@ test('Empty or unreadable image returns rejected with NO_QR_OR_MRZ_FOUND', () =>
   assert.equal(res.status, 'rejected');
   assert.deepEqual(res.reasons, ['NO_QR_OR_MRZ_FOUND']);
 });
+
+test('CCCD QR exposes issueDate and enriches placeOfOrigin + expiryDate from printed text', () => {
+  const res = parseIdDocument(
+    {
+      qrPayloads: ['001095123456||Nguyễn Văn An|15031995|Nam|Hà Nội|10052021'],
+      textLines: [
+        'CĂN CƯỚC CÔNG DÂN',
+        'Quốc tịch / Nationality: Việt Nam',
+        'Quê quán / Place of origin:',
+        'Đông Anh, Hà Nội',
+        'Nơi thường trú / Place of residence:',
+        'Cầu Giấy, Hà Nội',
+        'Có giá trị đến: 15/03/2035',
+      ],
+    },
+    OPTS
+  );
+  assert.equal(res.status, 'accepted');
+  assert.equal(res.source, 'qr');
+  assert.equal(res.passenger?.nationality, 'VNM');
+  assert.equal(res.passenger?.issueDate, '2021-05-10');
+  assert.equal(res.passenger?.expiryDate, '2035-03-15');
+  assert.equal(res.passenger?.placeOfOrigin, 'Đông Anh, Hà Nội');
+  // P0-1: QR fields stay accepted; optional printed OCR enrichments stay review!
+  assert.equal(res.passenger?.fields.issueDate.status, 'accepted');
+  assert.equal(res.passenger?.fields.expiryDate.status, 'review');
+  assert.equal(res.passenger?.fields.placeOfOrigin.status, 'review');
+  assert.ok(res.passenger?.fields.expiryDate.reasons.includes('PRINTED_TEXT_FALLBACK'));
+  assert.ok(res.passenger?.fields.placeOfOrigin.reasons.includes('PRINTED_TEXT_FALLBACK'));
+});
+
+test('P0-1: expired printed expiryDate is flagged review + MRZ_EXPIRED, never accepted', () => {
+  const res = parseIdDocument(
+    {
+      qrPayloads: ['001095123456||Nguyễn Văn An|15031995|Nam|Hà Nội|10052021'],
+      textLines: ['Có giá trị đến: 15/03/2020'],
+    },
+    OPTS
+  );
+  assert.equal(res.passenger?.expiryDate, '2020-03-15');
+  assert.equal(res.passenger?.fields.expiryDate.status, 'review');
+  assert.ok(res.passenger?.fields.expiryDate.reasons.includes('MRZ_EXPIRED'));
+});
+
+test('P0-2: 2024 front labels (Ngày, tháng, năm sinh / hết hạn) never leak into issueDate', () => {
+  const res = parseIdDocument(
+    {
+      qrPayloads: ['001095123456||Nguyễn Văn An|15031995|Nam|Hà Nội|'],
+      textLines: [
+        'CĂN CƯỚC',
+        'Ngày, tháng, năm sinh / Date of birth: 15/03/1995',
+        'Ngày, tháng, năm hết hạn / Date of expiry: 15/03/2035',
+        'Ngày cấp',
+        'Ngày hết hạn',
+        '15/05/2030',
+      ],
+    },
+    OPTS
+  );
+  assert.equal(res.passenger?.issueDate, undefined);
+  assert.equal(res.passenger?.fields.issueDate.status, 'missing');
+});
+
+test('P0-3: unkeyed back metadata does NOT merge onto 1 QR + 1 unreadable other card', () => {
+  const qrA = {
+    ...parseIdDocument(
+      {
+        qrPayloads: ['001095123456||Nguyễn Văn An|15031995|Nam|Hà Nội|10052021'],
+      },
+      OPTS
+    ),
+    sourceIndices: [0],
+  };
+  const unreadableB = {
+    status: 'rejected',
+    reasons: ['NO_QR_OR_MRZ_FOUND'],
+    sourceIndices: [1],
+  };
+  const backB = {
+    ...parseIdDocument(
+      {
+        textLines: [
+          'Ngày cấp / Date of issue: 15/05/2024',
+          'Nơi cấp: Bộ Công an',
+          'Có giá trị đến: 01/01/2033',
+        ],
+      },
+      OPTS
+    ),
+    sourceIndices: [2],
+  };
+  const merged = dedupeIdDocumentResults([qrA, unreadableB, backB]);
+  assert.equal(merged.length, 3);
+  assert.equal(merged[0]?.passenger?.issuePlace, undefined);
+  assert.equal(merged[0]?.passenger?.expiryDate, undefined);
+});
+
+test('P1-2: QR accepted + ocr-text front of same card keeps QR accepted without downgrade', () => {
+  const qrA = {
+    ...parseIdDocument(
+      {
+        qrPayloads: ['001095123456||Nguyễn Văn An|15031995|Nam|Hà Nội|10052021'],
+      },
+      OPTS
+    ),
+    sourceIndices: [0],
+  };
+  const ocrFrontA = {
+    ...parseIdDocument(
+      {
+        textLines: [
+          'CĂN CƯỚC CÔNG DÂN',
+          'Số / No.: 001095123456',
+          'Họ và tên / Full name: NGUYỄN VĂN AN',
+          'Ngày sinh / Date of birth: 15/03/1995',
+          'Giới tính / Sex: Nam',
+          'Quốc tịch / Nationality: Việt Nam',
+          'Quê quán / Place of origin: Đông Anh, Hà Nội',
+        ],
+      },
+      OPTS
+    ),
+    sourceIndices: [1],
+  };
+  const merged = dedupeIdDocumentResults([qrA, ocrFrontA]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0]?.source, 'qr');
+  assert.equal(merged[0]?.status, 'accepted');
+  assert.equal(merged[0]?.passenger?.fields.fullName.status, 'accepted');
+  assert.equal(merged[0]?.passenger?.placeOfOrigin, 'Đông Anh, Hà Nội');
+  assert.equal(merged[0]?.passenger?.fields.placeOfOrigin.status, 'review');
+});
+
+test('P1-3 & P2-4 & P2-6: nationality typo does not split key, licence rejected, wrapped placeOfOrigin joins', () => {
+  const frontTypo = {
+    ...parseIdDocument(
+      {
+        textLines: [
+          'CĂN CƯỚC',
+          'Số định danh cá nhân / Personal identification number: 001095123456',
+          'Họ và tên / Full name: NGUYỄN VĂN AN',
+          'Ngày sinh / Date of birth: 15/03/1995',
+          'Giới tính / Sex: Nam',
+          'Quốc tịch / Nationality: Việt Nan',
+          'Quê quán / Place of origin: Phú Thành,',
+          'Yên Thành, Nghệ An',
+        ],
+      },
+      OPTS
+    ),
+    sourceIndices: [0],
+  };
+  assert.equal(frontTypo.passenger?.nationality, 'VNM');
+  assert.equal(
+    frontTypo.passenger?.placeOfOrigin,
+    'Phú Thành, Yên Thành, Nghệ An'
+  );
+
+  // Driving licence must NOT parse as CCCD.
+  const licence = parseIdDocument(
+    {
+      textLines: [
+        'GIẤY PHÉP LÁI XE / DRIVING LICENCE',
+        'Số / No.: 001095123456',
+        'Họ và tên / Full name: NGUYỄN VĂN AN',
+        'Ngày sinh / Date of birth: 15/03/1995',
+      ],
+    },
+    OPTS
+  );
+  assert.equal(licence.status, 'rejected');
+
+  // Passport unreadable back must NOT return CCCD back metadata.
+  const passportBack = parseIdDocument(
+    {
+      textLines: [
+        'HỘ CHIẾU / PASSPORT',
+        'Ngày cấp / Date of issue: 15/05/2024',
+        'Nơi cấp / Place of issue: Cục Quản lý xuất nhập cảnh',
+      ],
+    },
+    OPTS
+  );
+  assert.equal(passportBack.status, 'rejected');
+  assert.deepEqual(passportBack.reasons, ['NO_QR_OR_MRZ_FOUND']);
+});
+
+test('P0-3: 2024 front label "Personal identification number" does NOT trigger back metadata', () => {
+  const res = parseIdDocument(
+    {
+      textLines: [
+        'CĂN CƯỚC',
+        'Personal identification number: 001095123456',
+        'Ngày, tháng, năm sinh / Date of birth: 15/03/1995',
+      ],
+    },
+    OPTS
+  );
+  assert.equal(res.status, 'rejected');
+  assert.deepEqual(res.reasons, ['NO_QR_OR_MRZ_FOUND']);
+});
+
+test('Printed-text fallback parses CCCD front when QR fails and ALWAYS returns review', () => {
+  const res = parseIdDocument(
+    {
+      textLines: [
+        'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM',
+        'CĂN CƯỚC CÔNG DÂN',
+        'Citizen Identity Card',
+        'Số / No.: 001095123456',
+        'Họ và tên / Full name:',
+        'NGUYỄN VĂN AN',
+        'Ngày sinh / Date of birth: 15/03/1995',
+        'Giới tính / Sex: Nam',
+        'Quốc tịch / Nationality: Việt Nam',
+        'Quê quán / Place of origin:',
+        'Đông Anh, Hà Nội',
+        'Có giá trị đến: 15/03/2035',
+      ],
+    },
+    OPTS
+  );
+  assert.equal(res.status, 'review');
+  assert.equal(res.source, 'ocr-text');
+  assert.ok(res.reasons.includes('PRINTED_TEXT_FALLBACK'));
+  assert.equal(res.passenger?.documentType, 'CCCD');
+  assert.equal(res.passenger?.documentCode, '001095123456');
+  assert.equal(res.passenger?.fullName, 'NGUYEN VAN AN');
+  assert.equal(res.passenger?.birthday, '1995-03-15');
+  assert.equal(res.passenger?.gender, 'M');
+  assert.equal(res.passenger?.nationality, 'VNM');
+  assert.equal(res.passenger?.placeOfOrigin, 'Đông Anh, Hà Nội');
+  assert.equal(res.passenger?.expiryDate, '2035-03-15');
+  assert.equal(res.passenger?.fields.documentCode.status, 'review');
+});
+
+test('Back-side Vietnamese issue date enriches MRZ and merges with front printed/QR scan', () => {
+  const [l1, l2, l3] = makeTd1({
+    country: 'VNM',
+    doc: '095123456',
+    opt1: '001095123456',
+    dob: '950315',
+    sex: 'M',
+    exp: '350315',
+    surname: 'NGUYEN',
+    givenName: 'VAN AN',
+  });
+  const backRes = {
+    ...parseIdDocument(
+      {
+        textLines: ['Ngày, tháng, năm / Date, month, year: 10/05/2021', l1, l2, l3],
+      },
+      OPTS
+    ),
+    sourceIndices: [1],
+  };
+  assert.equal(backRes.passenger?.issueDate, '2021-05-10');
+
+  const frontOcr = {
+    ...parseIdDocument(
+      {
+        textLines: [
+          'CĂN CƯỚC CÔNG DÂN',
+          'Số / No.: 001095123456',
+          'Họ và tên / Full name:',
+          'NGUYỄN VĂN AN',
+          'Ngày sinh / Date of birth: 15/03/1995',
+          'Giới tính / Sex: Nam',
+          'Quốc tịch / Nationality: Việt Nam',
+          'Quê quán / Place of origin:',
+          'Phú Thành, Yên Thành, Nghệ An',
+        ],
+      },
+      OPTS
+    ),
+    sourceIndices: [0],
+  };
+
+  const merged = dedupeIdDocumentResults([frontOcr, backRes]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0]?.source, 'mrz-td1');
+  assert.equal(merged[0]?.passenger?.issueDate, '2021-05-10');
+  assert.equal(merged[0]?.passenger?.expiryDate, '2035-03-15');
+  assert.equal(
+    merged[0]?.passenger?.placeOfOrigin,
+    'Phú Thành, Yên Thành, Nghệ An'
+  );
+  assert.deepEqual(merged[0]?.sourceIndices, [0, 1]);
+});
+
+test('Same-line Sex and Nationality labels parse both fields cleanly', () => {
+  const res = parseIdDocument(
+    {
+      textLines: [
+        'CĂN CƯỚC CÔNG DÂN',
+        'Số / No.: 001195123456',
+        'Họ và tên / Full name: TRẦN THỊ BÌNH',
+        'Ngày sinh / Date of birth: 15/03/1995',
+        'Giới tính / Sex: Nữ   Quốc tịch / Nationality: Việt Nam',
+        'Ngày 10 tháng 05 năm 2021',
+      ],
+    },
+    OPTS
+  );
+  assert.equal(res.status, 'review');
+  assert.equal(res.passenger?.gender, 'F');
+  assert.equal(res.passenger?.nationality, 'VNM');
+  assert.equal(res.passenger?.issueDate, '2021-05-10');
+});
+
+test('TD1 tolerates split adjacent MRZ fragments and 1-char < filler drift on lines 1 & 2', () => {
+  const [l1, l2, l3] = makeTd1({
+    country: 'VNM',
+    doc: '098007583',
+    opt1: '033098007583',
+    dob: '980509',
+    sex: 'M',
+    exp: '380509',
+    surname: 'NGO',
+    givenName: 'MINH HAI',
+  });
+  // Drop one `<` in line 1 (`29` chars) + lead with `1DVNM`, split line 2 across 2 fragments.
+  const noisyL1 = `1${l1.slice(1, 28)}${l1.slice(29)}`;
+  const splitL2a = l2.slice(0, 18);
+  const splitL2b = l2.slice(18);
+  const res = parseIdDocument(
+    {
+      textLines: [
+        'Ngày cấp / Date of issue: 15/05/2024',
+        'Nơi cấp / Place of issue: BỘ CÔNG AN',
+        noisyL1,
+        splitL2a,
+        splitL2b,
+        l3,
+      ],
+    },
+    OPTS
+  );
+  assert.equal(res.source, 'mrz-td1');
+  assert.equal(res.status, 'review');
+  assert.equal(res.passenger?.documentCode, '033098007583');
+  assert.equal(res.passenger?.issueDate, '2024-05-15');
+  assert.equal(res.passenger?.issuePlace, 'BỘ CÔNG AN');
+});
+
+test('Back-side metadata-only photo extracts issueDate + issuePlace and merges onto single front card', () => {
+  const front = {
+    ...parseIdDocument(
+      {
+        textLines: [
+          'CĂN CƯỚC CÔNG DÂN',
+          'Số / No.: 033098007583',
+          'Họ và tên / Full name:',
+          'NGÔ MINH HẢI',
+          'Ngày sinh / Date of birth: 09/05/1998',
+          'Giới tính / Sex: Nam',
+          'Quốc tịch / Nationality: Việt Nam',
+          'Có giá trị đến: 09/05/2038',
+        ],
+      },
+      OPTS
+    ),
+    sourceIndices: [1],
+  };
+  const backOnly = {
+    ...parseIdDocument(
+      {
+        textLines: [
+          'Đặc điểm nhận dạng / Personal identification:',
+          'Ngày, tháng, năm / Date, month, year: 15/05/2024',
+          'CỤC CẢNH SÁT QUẢN LÝ HÀNH CHÍNH',
+          'VỀ TRẬT TỰ XÃ HỘI',
+        ],
+      },
+      OPTS
+    ),
+    sourceIndices: [0],
+  };
+  assert.equal(backOnly.status, 'review');
+  assert.equal(backOnly.source, 'ocr-text');
+  assert.equal(backOnly.passenger?.issueDate, '2024-05-15');
+  assert.equal(
+    backOnly.passenger?.issuePlace,
+    'Cục Cảnh sát quản lý hành chính về trật tự xã hội'
+  );
+
+  const merged = dedupeIdDocumentResults([backOnly, front]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0]?.passenger?.documentCode, '033098007583');
+  assert.equal(merged[0]?.passenger?.issueDate, '2024-05-15');
+  assert.equal(
+    merged[0]?.passenger?.issuePlace,
+    'Cục Cảnh sát quản lý hành chính về trật tự xã hội'
+  );
+  assert.deepEqual(merged[0]?.sourceIndices, [1, 0]);
+});
+
+test('Unkeyed back-side metadata does NOT cross-contaminate when 2+ different passengers exist', () => {
+  const paxA = {
+    ...parseIdDocument(
+      {
+        qrPayloads: ['001095123456||Nguyễn Văn An|15031995|Nam|Hà Nội|10052021'],
+      },
+      OPTS
+    ),
+    sourceIndices: [0],
+  };
+  const paxB = {
+    ...parseIdDocument(
+      {
+        qrPayloads: ['079192654321||Trần Thị Bình|20081992|Nữ|TP HCM|01062022'],
+      },
+      OPTS
+    ),
+    sourceIndices: [1],
+  };
+  const backOnly = {
+    ...parseIdDocument(
+      {
+        textLines: [
+          'Ngày cấp / Date of issue: 15/05/2024',
+          'Nơi cấp: Bộ Công an',
+        ],
+      },
+      OPTS
+    ),
+    sourceIndices: [2],
+  };
+
+  const merged = dedupeIdDocumentResults([paxA, paxB, backOnly]);
+  assert.equal(merged.length, 3);
+  assert.equal(merged[0]?.passenger?.issuePlace, undefined);
+  assert.equal(merged[1]?.passenger?.issuePlace, undefined);
+});
+
+test('Real iPhone fix: MRZ < misread as K (NGOK MINHKHAI) adopts clean front name (NGO MINH HAI) as review', () => {
+  const [l1, l2] = makeTd1({
+    country: 'VNM',
+    doc: '098007583',
+    opt1: '033098007583',
+    dob: '980509',
+    sex: 'M',
+    exp: '380509',
+    surname: 'NGO',
+    givenName: 'MINH HAI',
+  });
+  // Simulate Vision reading `<` as `K` inside TD1 line 3 (`NGOK<MINHKHAI<<<...`).
+  const badL3 = 'NGOK<MINHKHAI'.padEnd(30, '<');
+  const backMrz = {
+    ...parseIdDocument(
+      {
+        textLines: [
+          'Ngày, tháng, năm / Date, month, year: 28/06/2021',
+          'CỤC CẢNH SÁT QUẢN LÝ HÀNH CHÍNH VỀ TRẬT TỰ XÃ HỘI',
+          l1,
+          l2,
+          badL3,
+        ],
+      },
+      OPTS
+    ),
+    sourceIndices: [0],
+  };
+  const frontOcr = {
+    ...parseIdDocument(
+      {
+        textLines: [
+          'CĂN CƯỚC CÔNG DÂN',
+          'Số / No.: 033098007583',
+          'Họ và tên / Full name: NGÔ MINH HẢI',
+          'Ngày sinh / Date of birth: 09/05/1998',
+          'Giới tính / Sex: Nam',
+          'Quốc tịch / Nationality: Việt Nam',
+          'Quê quán / Place of origin: Hoàn Long, Yên Mỹ, Hưng Yên',
+        ],
+      },
+      OPTS
+    ),
+    sourceIndices: [1],
+  };
+
+  const merged = dedupeIdDocumentResults([backMrz, frontOcr]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0]?.source, 'mrz-td1');
+  assert.equal(merged[0]?.status, 'review');
+  assert.equal(merged[0]?.passenger?.fullName, 'NGO MINH HAI');
+  assert.equal(merged[0]?.passenger?.surname, 'NGO');
+  assert.equal(merged[0]?.passenger?.givenName, 'MINH HAI');
+  assert.equal(merged[0]?.passenger?.fields.fullName.status, 'review');
+  assert.equal(merged[0]?.passenger?.fields.expiryDate.status, 'accepted');
+  assert.ok(!merged[0]?.reasons.includes('QR_MRZ_MISMATCH'));
+  assert.deepEqual(merged[0]?.sourceIndices, [0, 1]);
+});
+
+test('MRZ chevron-noise repair does NOT accept genuinely different front name', () => {
+  const [l1, l2, l3] = makeTd1({
+    country: 'VNM',
+    doc: '098007583',
+    opt1: '033098007583',
+    dob: '980509',
+    sex: 'M',
+    exp: '380509',
+    surname: 'NGO',
+    givenName: 'MINH HAI',
+  });
+  const backMrz = {
+    ...parseIdDocument({ textLines: [l1, l2, l3] }, OPTS),
+    sourceIndices: [0],
+  };
+  const frontWrong = {
+    ...parseIdDocument(
+      {
+        textLines: [
+          'CĂN CƯỚC CÔNG DÂN',
+          'Số / No.: 033098007583',
+          'Họ và tên / Full name: TRẦN VĂN BÌNH',
+          'Ngày sinh / Date of birth: 09/05/1998',
+          'Giới tính / Sex: Nam',
+        ],
+      },
+      OPTS
+    ),
+    sourceIndices: [1],
+  };
+  const merged = dedupeIdDocumentResults([backMrz, frontWrong]);
+  assert.equal(merged[0]?.passenger?.fullName, 'NGO MINH HAI');
+  assert.ok(merged[0]?.reasons.includes('QR_MRZ_MISMATCH'));
+});

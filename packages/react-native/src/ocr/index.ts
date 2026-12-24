@@ -88,6 +88,20 @@ export async function getOcrStatus(forceRefresh = false): Promise<OcrStatus> {
   }
 }
 
+function rankDocumentResult(res: DocumentResult): number {
+  if (res.status === 'rejected') {
+    return 0;
+  }
+  const isVerified = res.source === 'qr' || res.source?.startsWith('mrz');
+  if (isVerified) {
+    return res.status === 'accepted' ? 5 : 4;
+  }
+  if (res.source === 'ocr-text') {
+    return res.passenger?.documentCode ? 3 : 2;
+  }
+  return 1;
+}
+
 /**
  * Scans a single gallery/camera image URI (HEIC/JPEG/PNG, `file://` or `content://`)
  * using OS-native Vision / ML Kit and parses QR/MRZ strictly in pure TypeScript.
@@ -159,14 +173,12 @@ export async function scanDocument(
     retryMaxDimension > maxDimension &&
     ((first.result.status === 'rejected' &&
       first.result.reasons.includes('NO_QR_OR_MRZ_FOUND')) ||
-      first.result.reasons.includes('MRZ_CHECK_DIGIT_FAILED'));
+      first.result.reasons.includes('MRZ_CHECK_DIGIT_FAILED') ||
+      first.result.source === 'ocr-text');
 
   if (shouldRetry) {
     const second = await runOnce(retryMaxDimension);
-    if (
-      second.result.status !== 'rejected' ||
-      first.result.status === 'rejected'
-    ) {
+    if (rankDocumentResult(second.result) >= rankDocumentResult(first.result)) {
       return second.result;
     }
   }

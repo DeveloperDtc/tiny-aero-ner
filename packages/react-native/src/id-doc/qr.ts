@@ -16,6 +16,7 @@ export interface ParsedCccdQr {
   readonly birthday?: string;
   readonly gender?: IdDocGender;
   readonly nationality: 'VNM';
+  readonly issueDate?: string;
   readonly extraFieldsIgnored: boolean;
   readonly reasons: readonly IdDocReasonCode[];
 }
@@ -85,8 +86,11 @@ export function parseCccdQr(rawPayload: string): ParsedCccdQr | null {
     reasons.push('QR_FORMAT_UNKNOWN');
   }
 
-  // Sanity-check issue date slot `[6]` when present without exposing it.
-  if (issueDateRaw.length > 0 && !parseDdMmYyyy(issueDateRaw)) {
+  const issueDate =
+    issueDateRaw.length > 0
+      ? (parseDdMmYyyy(issueDateRaw) ?? undefined)
+      : undefined;
+  if (issueDateRaw.length > 0 && !issueDate) {
     reasons.push('QR_FORMAT_UNKNOWN');
   }
 
@@ -120,6 +124,7 @@ export function parseCccdQr(rawPayload: string): ParsedCccdQr | null {
     ...(birthday !== undefined ? { birthday } : {}),
     ...(gender !== undefined ? { gender } : {}),
     nationality: 'VNM',
+    ...(issueDate !== undefined ? { issueDate } : {}),
     extraFieldsIgnored,
     reasons,
   };

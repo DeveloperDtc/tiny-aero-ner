@@ -443,12 +443,113 @@ function parseTd3Pair(
   };
 }
 
+/**
+ * Tolerates minor Vision/ML Kit `<` filler drift on TD1 line 1 (`IDVNM...<<8` -> 29–31 chars)
+ * and line 2 (`...VNM<<<<<<<<<<<0` -> 27–33 chars) by adjusting ONLY the `<+` filler run
+ * right before the final check digit. Also flags leading `1DVNM`/`LDVNM` confusion.
+ */
+function normalizeTd1Line1(
+  line: string
+): { value: string; repairedPrefix: boolean } | null {
+  let candidate = line;
+  let repairedPrefix = false;
+  if (/^[1L]DVNM/.test(candidate)) {
+    candidate = `I${candidate.slice(1)}`;
+    repairedPrefix = true;
+  }
+  if (candidate.length === 30) {
+    return { value: candidate, repairedPrefix };
+  }
+  if (Math.abs(candidate.length - 30) > 2) {
+    return null;
+  }
+  // Real VN CCCD TD1 line 1 ends with trailing `<` filler (`IDVNM...033098007583<<<`).
+  if (candidate.endsWith('<')) {
+    if (candidate.length < 30) {
+      return { value: candidate.padEnd(30, '<'), repairedPrefix };
+    }
+    const excess = candidate.slice(30);
+    if (/^<+$/.test(excess)) {
+      return { value: candidate.slice(0, 30), repairedPrefix };
+    }
+  }
+  // Also tolerate `<+` filler drift right before a trailing check digit (`...<<8`).
+  const m = candidate.match(/^([A-Z0-9<]+?)(<+)([A-Z0-9])$/);
+  if (!m) {
+    return null;
+  }
+  const head = m[1]!;
+  const check = m[3]!;
+  const needed = 30 - head.length - check.length;
+  if (needed < 0 || needed > 18) {
+    return null;
+  }
+  return { value: `${head}${'<'.repeat(needed)}${check}`, repairedPrefix };
+}
+
+function normalizeTd1Line2(line: string): string | null {
+  if (line.length === 30) {
+    return line;
+  }
+  if (Math.abs(line.length - 30) > 3) {
+    return null;
+  }
+  // Adjust `<+` filler run between nationality and final composite check digit.
+  const m = line.match(/^([0-9A-Z<]{18})(<+)([0-9A-Z])$/);
+  if (!m) {
+    return null;
+  }
+  const head = m[1]!;
+  const check = m[3]!;
+  const needed = 30 - head.length - check.length;
+  if (needed < 0 || needed > 15) {
+    return null;
+  }
+  return `${head}${'<'.repeat(needed)}${check}`;
+}
+
+/**
+ * Reassembles MRZ lines split across two adjacent Vision/ML Kit observations
+ * (e.g. `9805092M3805094VNM` followed immediately by `<<<<<<<<<<<0`).
+ */
+function buildMrzCandidateLines(normalized: readonly string[]): Array<{
+  text: string;
+  indices: number[];
+}> {
+  const out: Array<{ text: string; indices: number[] }> = [];
+  for (let i = 0; i < normalized.length; i += 1) {
+    const cur = normalized[i] ?? '';
+    if (!cur) {
+      continue;
+    }
+    out.push({ text: cur, indices: [i] });
+    const next = normalized[i + 1] ?? '';
+    if (
+      next &&
+      cur.length >= 6 &&
+      cur.length < 30 &&
+      next.length >= 2 &&
+      next.length < 28 &&
+      /^[A-Z0-9<]+$/.test(cur) &&
+      /^[A-Z0-9<]+$/.test(next) &&
+      (cur.includes('<') || next.includes('<') || /^[I1LAC]DVNM/.test(cur))
+    ) {
+      const joined = cur + next;
+      if (joined.length >= 27 && joined.length <= 46) {
+        out.push({ text: joined, indices: [i, i + 1] });
+      }
+    }
+  }
+  return out;
+}
+
 function parseTd1Triple(
   line1: string,
   line2: string,
   line3: string,
   todayIso: string,
-  referenceDate: string
+  referenceDate: string,
+  repairedPrefix = false
 ): ParsedMrz | null {
   if (line1.length !== 30 || line2.length !== 30 || line3.length !== 30) {
     return null;
@@ -500,7 +601,11 @@ function parseTd1Triple(
   }
 
   const reasons: IdDocReasonCode[] = [];
-  const repaired = docCheck.repaired || dobCheck.repaired || expCheck.repaired;
+  const repaired =
+    repairedPrefix ||
+    docCheck.repaired ||
+    dobCheck.repaired ||
+    expCheck.repaired;
   const checkDigitFailed =
     !docCheck.ok || !dobCheck.ok || !expCheck.ok || !compositeOk;
 
@@ -658,29 +763,59 @@ export function parseMrzFromTextLines(
     }
   }
 
-  // TD1 (3×30) — tolerate small trailing `<` filler drift on line 3 and small line gaps.
-  for (let i = 0; i < normalized.length; i += 1) {
-    const l1 = normalized[i] ?? '';
-    if (l1.length !== 30) {
+  // TD1 (3×30) — join split adjacent fragments, tolerate `<+` filler drift on all 3 lines.
+  const td1Candidates = buildMrzCandidateLines(normalized);
+  for (let i = 0; i < td1Candidates.length; i += 1) {
+    const c1 = td1Candidates[i]!;
+    const n1 = normalizeTd1Line1(c1.text);
+    if (!n1) {
       continue;
     }
-    for (let j = i + 1; j <= Math.min(i + 3, normalized.length - 1); j += 1) {
-      const l2 = normalized[j] ?? '';
-      if (l2.length !== 30) {
+    const last1 = c1.indices[c1.indices.length - 1]!;
+    for (let j = i + 1; j < td1Candidates.length; j += 1) {
+      const c2 = td1Candidates[j]!;
+      const first2 = c2.indices[0]!;
+      if (first2 <= last1) {
         continue;
       }
-      for (let k = j + 1; k <= Math.min(j + 3, normalized.length - 1); k += 1) {
-        const l3 = normalizeMrzNameLineLength(normalized[k] ?? '', 30);
+      if (first2 - last1 > 3) {
+        break;
+      }
+      const l2 = normalizeTd1Line2(c2.text);
+      if (!l2) {
+        continue;
+      }
+      const last2 = c2.indices[c2.indices.length - 1]!;
+      let matchedTriple = false;
+      for (let k = j + 1; k < td1Candidates.length; k += 1) {
+        const c3 = td1Candidates[k]!;
+        const first3 = c3.indices[0]!;
+        if (first3 <= last2) {
+          continue;
+        }
+        if (first3 - last2 > 3) {
+          break;
+        }
+        const l3 = normalizeMrzNameLineLength(c3.text, 30);
         if (l3) {
-          consider(parseTd1Triple(l1, l2, l3, todayIso, referenceDate), [
-            i,
-            j,
-            k,
-          ]);
+          consider(
+            parseTd1Triple(
+              n1.value,
+              l2,
+              l3,
+              todayIso,
+              referenceDate,
+              n1.repairedPrefix
+            ),
+            [...c1.indices, ...c2.indices, ...c3.indices]
+          );
+          matchedTriple = true;
           break;
         }
       }
-      break;
+      if (matchedTriple) {
+        break;
+      }
     }
   }
 

@@ -316,10 +316,36 @@ export function OcrDemoTab() {
               {res.passenger.documentCode
                 ? `${formatDocType(res.passenger.documentType)}: ${res.passenger.documentCode}`
                 : '—'}
-              {res.passenger.expiryDate
-                ? ` · HSD: ${res.passenger.expiryDate}`
-                : ''}
             </Text>
+            {res.passenger.issueDate || res.passenger.expiryDate ? (
+              <Text style={styles.paxMeta}>
+                {res.passenger.issueDate
+                  ? `Ngày cấp: ${res.passenger.issueDate}${res.passenger.fields.issueDate.status === 'review' ? ' (review)' : ''}`
+                  : ''}
+                {res.passenger.issueDate && res.passenger.expiryDate
+                  ? ' · '
+                  : ''}
+                {res.passenger.expiryDate
+                  ? `HSD: ${res.passenger.expiryDate}${res.passenger.fields.expiryDate.status === 'review' ? ' (review)' : ''}`
+                  : ''}
+              </Text>
+            ) : null}
+            {res.passenger.issuePlace ? (
+              <Text style={styles.paxMeta}>
+                Nơi cấp: {res.passenger.issuePlace}
+                {res.passenger.fields.issuePlace.status === 'review'
+                  ? ' (review)'
+                  : ''}
+              </Text>
+            ) : null}
+            {res.passenger.placeOfOrigin ? (
+              <Text style={styles.paxMeta}>
+                Quê quán: {res.passenger.placeOfOrigin}
+                {res.passenger.fields.placeOfOrigin.status === 'review'
+                  ? ' (review)'
+                  : ''}
+              </Text>
+            ) : null}
           </>
         ) : null}
         {fieldEntries.length > 0 ? (

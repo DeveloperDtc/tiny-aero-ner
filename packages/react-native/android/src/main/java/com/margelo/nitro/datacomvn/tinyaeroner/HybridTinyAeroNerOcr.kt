@@ -29,6 +29,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -146,14 +147,30 @@ class HybridTinyAeroNerOcr : HybridTinyAeroNerOcrSpec() {
         return@parallel errorJson("Failed to decode image from URI.")
       } ?: return@parallel errorJson("Failed to decode image from URI.")
 
+      // Track how many owners still reference `bitmap` (barcodeTask + textTask + outer scope)
+      // so neither a timeout nor the upscale retry can race with `bitmap.recycle()`.
+      val primaryRefs = AtomicInteger(3)
+      val releasePrimary = {
+        if (primaryRefs.decrementAndGet() == 0) {
+          try {
+            bitmap.recycle()
+          } catch (_: Exception) {
+          }
+        }
+      }
+
       try {
         val width = bitmap.width
         val height = bitmap.height
         val image = InputImage.fromBitmap(bitmap, 0)
 
-        // Launch both ML Kit tasks concurrently and await with bounded timeout.
-        val barcodeTask = barcodeScanner.process(image)
-        val textTask = textRecognizer.process(image)
+        // Launch both ML Kit tasks concurrently and attach safe completion recyclers.
+        val barcodeTask = barcodeScanner.process(image).addOnCompleteListener {
+          releasePrimary()
+        }
+        val textTask = textRecognizer.process(image).addOnCompleteListener {
+          releasePrimary()
+        }
         val barcodes = Tasks.await(barcodeTask, 15L, TimeUnit.SECONDS)
         val textResult = Tasks.await(textTask, 15L, TimeUnit.SECONDS)
 
@@ -162,6 +179,39 @@ class HybridTinyAeroNerOcr : HybridTinyAeroNerOcrSpec() {
           val value = barcode.rawValue
           if (!value.isNullOrEmpty()) {
             qrArray.put(value)
+          }
+        }
+
+        // Mirror iOS small-image QR fallback: retry QR-only on an upscaled bitmap
+        // (max 3x, capped at 3072 px) when a 320-1799 px photo yields no QR.
+        val longEdge = max(width, height)
+        if (qrArray.length() == 0 && longEdge in 320..1799) {
+          val targetMax = min(3072, longEdge * 3)
+          val scale = targetMax.toFloat() / longEdge.toFloat()
+          val newW = max(1, (width * scale).roundToInt())
+          val newH = max(1, (height * scale).roundToInt())
+          try {
+            val retryBitmap = Bitmap.createScaledBitmap(bitmap, newW, newH, true)
+            val retryImage = InputImage.fromBitmap(retryBitmap, 0)
+            val retryTask = barcodeScanner.process(retryImage).addOnCompleteListener {
+              if (retryBitmap !== bitmap) {
+                try {
+                  retryBitmap.recycle()
+                } catch (_: Exception) {
+                }
+              }
+            }
+            val retryBarcodes = Tasks.await(retryTask, 10L, TimeUnit.SECONDS)
+            for (barcode in retryBarcodes) {
+              val value = barcode.rawValue
+              if (!value.isNullOrEmpty()) {
+                qrArray.put(value)
+              }
+            }
+          } catch (_: OutOfMemoryError) {
+            // Best-effort fallback; keep primary text OCR output intact.
+          } catch (_: Exception) {
+            // Best-effort fallback; keep primary text OCR output intact.
           }
         }
 
@@ -175,14 +225,24 @@ class HybridTinyAeroNerOcr : HybridTinyAeroNerOcrSpec() {
             }
           }
         }
-        lines.sortWith { a, b ->
-          val dy = a.top - b.top
-          if (kotlin.math.abs(dy) > 12) dy else a.left - b.left
+        // Group into horizontal rows before sorting left-to-right (strictly transitive,
+        // preventing TimSort IllegalArgumentException on dense/skewed layouts).
+        val byTop = lines.sortedBy { it.top }
+        val rows = mutableListOf<MutableList<PositionedLine>>()
+        for (entry in byTop) {
+          val lastRow = rows.lastOrNull()
+          if (lastRow != null && kotlin.math.abs(entry.top - lastRow.first().top) <= 12) {
+            lastRow.add(entry)
+          } else {
+            rows.add(mutableListOf(entry))
+          }
         }
-
         val linesArray = JSONArray()
-        for (entry in lines) {
-          linesArray.put(entry.text)
+        for (row in rows) {
+          row.sortBy { it.left }
+          for (entry in row) {
+            linesArray.put(entry.text)
+          }
         }
 
         val elapsed = SystemClock.elapsedRealtime() - startMs
@@ -196,7 +256,7 @@ class HybridTinyAeroNerOcr : HybridTinyAeroNerOcrSpec() {
       } catch (_: Exception) {
         errorJson("ML Kit OCR request failed.")
       } finally {
-        bitmap.recycle()
+        releasePrimary()
       }
     }
   }

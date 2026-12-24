@@ -47,6 +47,7 @@ export type {
 export {
   computeMrzCheckDigit,
   dedupeIdDocumentResults,
+  extractPrintedCardMetadata,
   foldAsciiLettersUpper,
   foldAsciiUpper,
   inferPassengerType,
@@ -54,6 +55,8 @@ export {
   parseCccdQr,
   parseIdDocument,
   parseMrzFromTextLines,
+  parsePrintedVietnameseBackMetadata,
+  parsePrintedVietnameseId,
   VALID_VN_PROVINCE_CODES,
 } from './id-doc';
 export type {
@@ -70,7 +73,9 @@ export type {
   IdDocStatus,
   ParsedCccdQr,
   ParsedMrz,
+  ParsedPrintedVietnameseId,
   ParseIdDocumentOptions,
+  PrintedCardMetadata,
 } from './id-doc';
 export {
   getOcrStatus,

@@ -1,6 +1,6 @@
 export type IdDocStatus = 'accepted' | 'review' | 'rejected';
 
-export type IdDocSource = 'qr' | 'mrz-td1' | 'mrz-td3';
+export type IdDocSource = 'qr' | 'mrz-td1' | 'mrz-td3' | 'ocr-text';
 
 export type IdDocType = 'CCCD' | 'PASSPORT';
 
@@ -13,6 +13,7 @@ export type IdDocFieldStatus = 'accepted' | 'review' | 'missing';
 export type IdDocReasonCode =
   | 'CMND_NO_LONGER_VALID'
   | 'NO_QR_OR_MRZ_FOUND'
+  | 'PRINTED_TEXT_FALLBACK'
   | 'QR_FORMAT_UNKNOWN'
   | 'QR_EXTRA_FIELDS_IGNORED'
   | 'CCCD_UNKNOWN_PROVINCE'
@@ -55,7 +56,10 @@ export interface IdDocPassengerFields {
   readonly documentType: IdDocField<IdDocType>;
   readonly documentCode: IdDocField<string>;
   readonly nationality: IdDocField<string>;
+  readonly issueDate: IdDocField<string>;
+  readonly issuePlace: IdDocField<string>;
   readonly expiryDate: IdDocField<string>;
+  readonly placeOfOrigin: IdDocField<string>;
 }
 
 export interface IdDocPassenger {
@@ -74,8 +78,14 @@ export interface IdDocPassenger {
   readonly nationality?: string;
   /** ISO 3166-1 alpha-3 issuing country code when read from MRZ. */
   readonly issuingCountry?: string;
-  /** Timezone-free civil date (`YYYY-MM-DD`) when read from MRZ. */
+  /** Timezone-free civil date (`YYYY-MM-DD`) when read from QR `[6]` or printed card text. */
+  readonly issueDate?: string;
+  /** Issuing authority (`Nơi cấp`) when read from printed back-side card text. */
+  readonly issuePlace?: string;
+  /** Timezone-free civil date (`YYYY-MM-DD`) when read from MRZ or printed front card text. */
   readonly expiryDate?: string;
+  /** Place of origin (`Quê quán`) when read from printed card text (not stored in QR). */
+  readonly placeOfOrigin?: string;
   readonly fields: IdDocPassengerFields;
 }
 

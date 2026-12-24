@@ -74,13 +74,50 @@ public final class HybridTinyAeroNerOcr: HybridTinyAeroNerOcrSpec {
           }
         }
 
-        // Vision bounding boxes use bottom-left origin: larger `midY` is higher on the page.
-        let orderedTextObs = (textRequest.results ?? []).sorted { a, b in
-          let dy = b.boundingBox.midY - a.boundingBox.midY
-          if abs(dy) > 0.012 {
-            return dy > 0
+        // Real-world fix (verified on iPhone 12 mini): Apple Vision's QR detector
+        // misses dense Vietnamese CCCD QRs on 960-1300 px images (Safari/Zalo saves)
+        // because each module is only ~2-3 px. Retry QR-only on an upscaled copy
+        // (max 3x, capped at 3072 px) when the first pass found no QR.
+        let longEdge = max(cgImage.width, cgImage.height)
+        if qrPayloads.isEmpty, longEdge >= 320, longEdge < 1800 {
+          let targetMax = min(3072, longEdge * 3)
+          if let upscaled = Self.upscaleImage(cgImage, maxPixelSize: targetMax) {
+            let retryBarcodeRequest = VNDetectBarcodesRequest()
+            retryBarcodeRequest.symbologies = [.qr]
+            let retryHandler = VNImageRequestHandler(
+              cgImage: upscaled,
+              orientation: .up,
+              options: [:]
+            )
+            if (try? retryHandler.perform([retryBarcodeRequest])) != nil,
+               let retryResults = retryBarcodeRequest.results {
+              for obs in retryResults {
+                if let payload = obs.payloadStringValue, !payload.isEmpty {
+                  qrPayloads.append(payload)
+                }
+              }
+            }
           }
-          return a.boundingBox.minX < b.boundingBox.minX
+        }
+
+        // Vision bounding boxes use bottom-left origin: larger `midY` is higher on the page.
+        // Group into horizontal rows (strictly transitive) so tilted cards / split MRZ
+        // fragments sort deterministically top-to-bottom, then left-to-right.
+        let byTop = (textRequest.results ?? []).sorted {
+          $0.boundingBox.midY > $1.boundingBox.midY
+        }
+        var rows: [[VNRecognizedTextObservation]] = []
+        for obs in byTop {
+          if let lastIdx = rows.indices.last,
+             let anchor = rows[lastIdx].first,
+             abs(obs.boundingBox.midY - anchor.boundingBox.midY) <= 0.012 {
+            rows[lastIdx].append(obs)
+          } else {
+            rows.append([obs])
+          }
+        }
+        let orderedTextObs = rows.flatMap { row in
+          row.sorted { $0.boundingBox.minX < $1.boundingBox.minX }
         }
 
         var textLines: [String] = []
@@ -146,6 +183,33 @@ public final class HybridTinyAeroNerOcr: HybridTinyAeroNerOcrSpec {
       kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
     ]
     return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary)
+  }
+
+  private static func upscaleImage(_ image: CGImage, maxPixelSize: Int) -> CGImage? {
+    let longEdge = max(image.width, image.height)
+    guard longEdge > 0, maxPixelSize > longEdge else {
+      return nil
+    }
+    let scale = Double(maxPixelSize) / Double(longEdge)
+    let newWidth = max(1, Int((Double(image.width) * scale).rounded()))
+    let newHeight = max(1, Int((Double(image.height) * scale).rounded()))
+    guard
+      let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+      let context = CGContext(
+        data: nil,
+        width: newWidth,
+        height: newHeight,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      )
+    else {
+      return nil
+    }
+    context.interpolationQuality = .high
+    context.draw(image, in: CGRect(x: 0, y: 0, width: newWidth, height: newHeight))
+    return context.makeImage()
   }
 
   private static func toJson(_ dict: [String: Any]) -> String {

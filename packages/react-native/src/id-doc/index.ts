@@ -13,6 +13,12 @@ export type { ParsedCccdQr } from './qr';
 export { computeMrzCheckDigit, parseMrzFromTextLines } from './mrz';
 export type { ParsedMrz } from './mrz';
 export {
+  extractPrintedCardMetadata,
+  parsePrintedVietnameseBackMetadata,
+  parsePrintedVietnameseId,
+} from './printed';
+export type { ParsedPrintedVietnameseId, PrintedCardMetadata } from './printed';
+export {
   foldAsciiLettersUpper,
   foldAsciiUpper,
   inferPassengerType,
