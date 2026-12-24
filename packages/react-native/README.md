@@ -82,6 +82,15 @@ import {
 
 When Nitro native bindings are not linked (e.g. unit tests or unlinked runtimes), `createNerRunner()` falls back to `PureTsRunner`, which accepts an optional `PureTsKernel`.
 
+## Subpath Modules (`1.0.1` + Lean v2 Pure-TS)
+
+In addition to the default C++20 text NER entrypoint, `@datacomvn/tiny-aero-ner` exports two **pure-TS, OTA-safe** subpath modules (zero `model.pnr2` calls, zero `xlsx@0.18.5` dependency):
+
+- **`@datacomvn/tiny-aero-ner/id-doc`**: Vietnamese CCCD chip (2021) QR, Thẻ Căn cước (2024) QR (`>= 7` fields, ignores/never leaks extra fields), ICAO 9303 MRZ TD1/TD3 (`7/3/1` check digits, single-char OCR repair always marked `review`, mandatory OCR name cross-check), legacy 9-digit CMND rejection (`CMND_NO_LONGER_VALID`).
+- **`@datacomvn/tiny-aero-ner/excel`**: Pure-TS `.xlsx` passenger importer powered by `fflate` (`1900`/`1904` serial dates, Lotus leap-year bug fix, zip-bomb guards, contact-column denylisting, split `Họ | Đệm | Tên` / `First | Last` column joining, strict CCCD leading-zero cross-validation).
+
+For on-device image OCR/QR (gallery single & multi-select), install the optional companion package **`@datacomvn/tiny-aero-ner-ocr`** (`packages/ocr/`), which uses OS-native Apple Vision / Android ML Kit (unbundled Play Services by default) so text-only and Excel-only apps pay **0 KB** ML Kit overhead.
+
 ## Verified Quality (`8db44fe` — `v3.1`)
 
 - **7-benchmark zero-heuristic evaluation (`1,040` msgs, `-O3` arm64):** `v3.1` improves `PEM` on 6/7 sets, lowers `FAR` on 7/7 sets, improves `Count` on 7/7 sets (`multi_msg_paste`: **`100.0%`**, `Ph = 0`, `Miss = 0`; `neon_vn_shorthand`: `FAR = 1.97%`, `Miss = 0`), cuts total phantoms **`252 → 138` (`-45%`)**, and reduces missed passengers **`15 → 13`**.
