@@ -1,0 +1,112 @@
+ext.DatacomvnTinyAeroNerOcr = [
+  minSdkVersion: 24,
+  compileSdkVersion: 36
+]
+
+ext.getExtOrDefault = { prop ->
+  if (rootProject.ext.has(prop)) {
+    return rootProject.ext.get(prop)
+  }
+  return DatacomvnTinyAeroNerOcr[prop]
+}
+
+def reactNativeArchitectures() {
+  def value = rootProject.getProperties().get("reactNativeArchitectures")
+  return value ? value.split(",") : ["armeabi-v7a", "x86", "x86_64", "arm64-v8a"]
+}
+
+// Opt-in flag: default `false` uses Play Services UNBUNDLED ML Kit (~0.46 MB total).
+// Set `tinyAeroNerOcrBundled=true` in android/gradle.properties for non-GMS devices.
+def useBundledMlKit = rootProject.findProperty("tinyAeroNerOcrBundled")?.toString()?.toBoolean() ?: false
+
+apply plugin: "com.android.library"
+
+if (project.extensions.findByName("kotlin") == null) {
+  apply plugin: "kotlin-android"
+}
+
+apply from: '../nitrogen/generated/android/datacomvn_tinyaeroner_ocr+autolinking.gradle'
+apply plugin: "com.facebook.react"
+
+android {
+  namespace "com.margelo.nitro.datacomvn.tinyaeroner.ocr"
+  compileSdkVersion getExtOrDefault("compileSdkVersion")
+
+  defaultConfig {
+    minSdkVersion getExtOrDefault("minSdkVersion")
+    buildConfigField "boolean", "TINY_AERO_NER_OCR_BUNDLED", "${useBundledMlKit}"
+    manifestPlaceholders = [
+      tinyAeroNerMlKitDependencies: useBundledMlKit ? "" : "ocr,barcode"
+    ]
+
+    externalNativeBuild {
+      cmake {
+        cppFlags "-frtti -fexceptions -Wall -fstack-protector-all"
+        arguments "-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+        abiFilters (*reactNativeArchitectures())
+
+        buildTypes {
+          debug {
+            cppFlags "-O1 -g"
+          }
+          release {
+            cppFlags "-O2"
+          }
+        }
+      }
+    }
+  }
+
+  if (rootProject.ext.has("ndkVersion")) {
+    ndkVersion rootProject.ext.ndkVersion
+  }
+
+  externalNativeBuild {
+    cmake {
+      path "CMakeLists.txt"
+    }
+  }
+
+  packaging {
+    resources {
+      excludes += [
+        "META-INF",
+        "META-INF/**"
+      ]
+    }
+    jniLibs {
+      excludes += [
+        "**/libc++_shared.so",
+        "**/libfbjni.so",
+        "**/libjsi.so",
+        "**/libfolly_json.so",
+        "**/libfolly_runtime.so",
+        "**/libglog.so",
+        "**/libhermes.so",
+        "**/libreactnative.so"
+      ]
+    }
+  }
+
+  buildFeatures {
+    prefab true
+    buildConfig true
+  }
+}
+
+dependencies {
+  implementation "com.facebook.react:react-android"
+  implementation project(":react-native-nitro-modules")
+  implementation "androidx.exifinterface:exifinterface:1.4.1"
+  implementation "com.google.android.gms:play-services-base:18.5.0"
+
+  if (useBundledMlKit) {
+    // Bundled (~6-8 MB per ABI): works without Google Play Services / offline first launch.
+    implementation "com.google.mlkit:text-recognition:16.0.1"
+    implementation "com.google.mlkit:barcode-scanning:17.3.0"
+  } else {
+    // Default unbundled (~0.26 MB OCR + ~0.2 MB QR): downloaded via Play Services.
+    implementation "com.google.android.gms:play-services-mlkit-text-recognition:19.0.1"
+    implementation "com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1"
+  }
+}

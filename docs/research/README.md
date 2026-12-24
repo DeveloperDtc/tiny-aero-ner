@@ -21,6 +21,8 @@
    Quá trình nghiên cứu lịch sử **Track B AI-first (`HierSepCNN_CRF` v1, `107,423` params, `132.7 KB` INT8)**: thiết kế đồng thuận Round 1–2, kiểm toán độc lập kép (`claude-opus-5-6` × `gemini-4-neon`), thực nghiệm bác bỏ `BiGRU`, Iter 1 → Iter 5, **Dual-Track Disagreement Guard**, parity 3 heads **`100.000%`**.
 7. **[07-track-a-end-to-end-nitro-v2.md](07-track-a-end-to-end-nitro-v2.md)**
    **Track A v2 (`aab36a7`) — End-to-End Nitro C++20 (`parse()`, `516.8 KB` INT8, 4 heads, 0 JS heuristics):** `Tokenizer.cpp` (`132/132` VN NFD→NFC), dynamic `Pnr2Engine.cpp`, `NativeParser.cpp`, bảng benchmark 6 tập zero-heuristic `v1` vs `v2`, độ trễ `-O3` + JSI `0.14 ms`, và kiểm toán 3 lượt `PASS` từ `gemini-4-neon`.
+8. **[08-v2-lean-ocr-excel-spec.md](08-v2-lean-ocr-excel-spec.md)**
+   **ADR-008 — v2 Lean (ID Document OCR & Excel Import):** Đồng thuận Round 2 (`claude-opus-5-6` + `gemini-4-neon`): bỏ hết model Hugging Face / ONNX Runtime, tách riêng `@datacomvn/tiny-aero-ner-ocr` (Apple Vision / Android ML Kit unbundled), parser `/id-doc` (QR `>= 7` trường + MRZ TD1/TD3 + kiểm chứng tên OCR) và `/excel` (`fflate`), kèm danh sách mục cần xác minh trên thẻ thật trước khi publish.
 
 ## Liên kết nhanh
 
