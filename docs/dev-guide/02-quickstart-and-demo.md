@@ -15,7 +15,7 @@
 ├── neural/                     # Pipeline PyTorch huấn luyện & export PNR2 INT8 (v1 & v2)
 ├── training/                   # Pipeline Python CRF cũ (uv + python-crfsuite)
 ├── scripts/                    # CLI: generate, generate-v2, evaluate, bench, check-hermes.sh
-├── test/                       # 57 tests (8 suites: regression, parity, special-names, v0.5...)
+├── test/                       # 58 tests (8 suites: regression, parity, special-names, v0.5...)
 ├── data/                       # dev, sealed, sealed_v2, realistic, distill/
 ├── baseline/                   # Bản đóng băng bộ regex cũ để đối chiếu công bằng
 └── docs/                       # research/, dev-guide/, archive/, app-integration-notes.md
@@ -38,7 +38,7 @@
 # 1. Kiểm tra kiểu TypeScript nghiêm ngặt
 npm run typecheck
 
-# 2. Chạy toàn bộ 57 bài test (8 suites) trên CẢ 2 múi giờ
+# 2. Chạy toàn bộ 58 bài test (8 suites) trên CẢ 2 múi giờ
 TZ=UTC npm test && TZ=America/New_York npm test
 
 # 3. Đánh giá benchmark chuẩn (thêm --neural / --guard nếu muốn đối chiếu Track B v1)
@@ -84,7 +84,7 @@ Ngày bay mặc định trong example: `flightDate = '2026-06-15'`, `today = '20
 
 | # | ID | Nhãn hiển thị | Tag | Mục đích kiểm thử |
 |---:|---|---|---|---|
-| 1 | `bug_suite` | 4 lỗi cũ | `Bug LBA` | Tên `PHUONG`/`PHUC` bị nhầm hộ chiếu, mã chuyến bay `VN210`, SĐT `0912345678` |
+| 1 | `bug_suite` | 4 lỗi cũ | `Bug cũ` | Tên `PHUONG`/`PHUC` bị nhầm hộ chiếu, mã chuyến bay `VN210`, SĐT `0912345678` |
 | 2 | `zalo_prose` | Tin nhắn Zalo | `Tự nhiên` | Chat Zalo có timestamp `[14:32]`, 2 khách liền nhau, ngày tiếng Việt, SĐT liên hệ |
 | 3 | `multiline_single` | 1 khách nhiều dòng | `Form dọc` | 1 hành khách tách 4 dòng có nhãn (`Họ và tên`, `Giới tính`, `Ngày sinh`, `Số CCCD`) |
 | 4 | `group_list` | Danh sách đoàn | `Nhiều khách` | Danh sách 4 người đánh số (2 `ADT`, 1 `CHD`, 1 `INF`) kèm footer `Liên hệ em:` |

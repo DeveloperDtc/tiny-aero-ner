@@ -175,6 +175,28 @@ describe('Track B HierSepCNN_CRF INT8 pure-TS runtime & full 3-head parity', () 
     assert.equal(d2k30.notDob, true);
     assert.ok(d2k30.reasons.includes('DOB_OUT_OF_RANGE'));
 
+    // Vietnamese prose dates with 2-digit and `2k*` years
+    const vn89 = parseNeuralDateSpan('12 tháng 9 năm 89', '2026-01-10');
+    assert.equal(vn89.iso, '1989-09-12');
+    assert.deepEqual(vn89.reasons, []);
+    const vn2k = parseNeuralDateSpan('12 tháng 9 năm 2k', '2026-01-10');
+    assert.equal(vn2k.iso, '2000-09-12');
+    assert.deepEqual(vn2k.reasons, []);
+    const vn2k10 = parseNeuralDateSpan('12 tháng 9 năm 2k10', '2026-01-10');
+    assert.equal(vn2k10.iso, '2010-09-12');
+    assert.deepEqual(vn2k10.reasons, []);
+    const vn10 = parseNeuralDateSpan('12 tháng 9 năm 10', '2026-01-10');
+    assert.equal(vn10.iso, '2010-09-12');
+    assert.ok(vn10.reasons.includes('TWO_DIGIT_YEAR'));
+    const vn30 = parseNeuralDateSpan('12 tháng 9 năm 30', '2026-01-10');
+    assert.equal(vn30.notDob, true);
+    assert.ok(vn30.reasons.includes('DOC_EXPIRED_OR_EXPIRY_CUE'));
+
+    // Reject 3-4 digit day on 2k path and space inside 2k part
+    assert.ok(parseNeuralDateSpan('0015-03-2k5', '2026-01-10').reasons.includes('INVALID_DOB'));
+    assert.ok(parseNeuralDateSpan('015/03/2k5', '2026-01-10').reasons.includes('INVALID_DOB'));
+    assert.ok(parseNeuralDateSpan('15/03/2k 5', '2026-01-10').reasons.includes('INVALID_DOB'));
+
     // Bounded latency on large 60-pax paste via safe blank-line chunking
     const big = Array.from({ length: 60 }, (_, i) => `${i + 1}. Nguyen Van An 15/03/1995 001095123456`).join('\n');
     const t0 = performance.now();

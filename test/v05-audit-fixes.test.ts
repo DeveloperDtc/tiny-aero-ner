@@ -250,5 +250,42 @@ describe('v0.5 audit fixes (Opus 5.6 + Gemini 4 Neon)', () => {
     assert.equal(kYearOnly.passengers[0].fields.birthday.value, undefined);
     assert.equal(kYearOnly.passengers[0].needsReview, true);
     assert.ok(kYearOnly.passengers[0].warnings.includes('INCOMPLETE_DOB_YEAR_ONLY'));
+
+    // Vietnamese prose dates with 2-digit & `2k*` years (`Ngày sinh: 12 tháng 9 năm 89` / `2k` / `2k10` / `10`)
+    const vn89 = parsePassengers('Nguyễn Văn An\nNgày sinh: 12 tháng 9 năm 89', OPTS);
+    assert.equal(vn89.passengers[0].fields.birthday.value, '1989-09-12');
+    assert.equal(vn89.passengers[0].fields.birthday.status, 'accepted');
+    const vn2k = parsePassengers('Nguyễn Văn An\nNgày sinh: 12 tháng 9 năm 2k', OPTS);
+    assert.equal(vn2k.passengers[0].fields.birthday.value, '2000-09-12');
+    assert.equal(vn2k.passengers[0].fields.birthday.status, 'accepted');
+    const vn2k10 = parsePassengers('Nguyễn Văn An\nNgày sinh: 12 tháng 9 năm 2k10', OPTS);
+    assert.equal(vn2k10.passengers[0].fields.birthday.value, '2010-09-12');
+    assert.equal(vn2k10.passengers[0].fields.birthday.status, 'accepted');
+    const vn10 = parsePassengers('Nguyễn Văn An\nNgày sinh: 12 tháng 9 năm 10', OPTS);
+    assert.equal(vn10.passengers[0].fields.birthday.value, '2010-09-12');
+    assert.equal(vn10.passengers[0].fields.birthday.status, 'review');
+    assert.ok(vn10.passengers[0].fields.birthday.reasons.includes('TWO_DIGIT_YEAR'));
+
+    // Expiry-like 2-digit years (`27..41`) must stay `review` (never auto-accepted as 1927–1941 DOB)
+    const expSlash = parsePassengers('NGUYEN VAN AN MR C1234567 15/03/30', OPTS);
+    assert.equal(expSlash.passengers[0].fields.birthday.status, 'review');
+    assert.ok(expSlash.passengers[0].fields.birthday.reasons.includes('TWO_DIGIT_YEAR'));
+    const expGds = parsePassengers('Nguyen Van An 15MAR30', OPTS);
+    assert.equal(expGds.passengers[0].fields.birthday.status, 'review');
+    assert.ok(expGds.passengers[0].fields.birthday.reasons.includes('TWO_DIGIT_YEAR'));
+    const expTable = parsePassengers('STT\tHọ tên\tNgày sinh\n1\tNguyễn Văn An\t15/03/30', OPTS);
+    assert.equal(expTable.passengers[0].fields.birthday.status, 'review');
+    assert.ok(expTable.passengers[0].fields.birthday.reasons.includes('TWO_DIGIT_YEAR'));
+    const expGdsProto = parsePassengers('1.1NGUYEN/VAN AN MR 15MAR30', OPTS);
+    assert.equal(expGdsProto.passengers[0].fields.birthday.status, 'review');
+    assert.ok(expGdsProto.passengers[0].fields.birthday.reasons.includes('TWO_DIGIT_YEAR'));
+
+    // Table preserves DOB_OUT_OF_RANGE for future 2k year and rejects 3-4 digit day
+    const tbl2k30 = parsePassengers('STT\tHọ tên\tNgày sinh\n1\tNguyễn Văn An\t15/03/2k30', OPTS);
+    assert.equal(tbl2k30.passengers[0].needsReview, true);
+    assert.ok(tbl2k30.passengers[0].warnings.includes('DOB_OUT_OF_RANGE'));
+    const tbl0015 = parsePassengers('STT\tHọ tên\tNgày sinh\n1\tNguyễn Văn An\t0015-03-2k5', OPTS);
+    assert.equal(tbl0015.passengers[0].fields.birthday.value, undefined);
+    assert.ok(tbl0015.passengers[0].warnings.includes('INVALID_DOB'));
   });
 });

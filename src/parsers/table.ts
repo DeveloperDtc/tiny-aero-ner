@@ -88,6 +88,7 @@ function parseTableDob(raw: string, refYear: number): { iso?: string; reasons: R
     let b = Number(mSep[2]);
     let c = 0;
     if (/^2[kK]\d{0,2}$/.test(mSep[3])) {
+      if (mSep[1].length > 2) return { reasons: ['INVALID_DOB'] };
       c = 2000 + (mSep[3].length > 2 ? Number(mSep[3].slice(2)) : 0);
       if (c > refYear) return { reasons: ['DOB_OUT_OF_RANGE'] };
     } else {
@@ -95,10 +96,11 @@ function parseTableDob(raw: string, refYear: number): { iso?: string; reasons: R
       if (mSep[1].length === 4) {
         return isValidCivilDate(a, b, c) ? { iso: formatCivilDate(a, b, c), reasons } : { reasons: ['INVALID_DOB'] };
       }
+      if (mSep[1].length > 2) return { reasons: ['INVALID_DOB'] };
       if (mSep[3].length === 2) {
         const cent = Math.floor(refYear / 100) * 100;
         c = cent + c > refYear ? cent - 100 + c : cent + c;
-        if (c >= 2000) reasons.push('TWO_DIGIT_YEAR');
+        if (c >= 2000 || c + 100 <= refYear + 15) reasons.push('TWO_DIGIT_YEAR');
       }
     }
     if (a <= 12 && b > 12 && b <= 31) {
@@ -116,7 +118,7 @@ function parseTableDob(raw: string, refYear: number): { iso?: string; reasons: R
     if (mGds[3].length === 2) {
       const cent = Math.floor(refYear / 100) * 100;
       y = cent + y > refYear ? cent - 100 + y : cent + y;
-      if (y >= 2000) reasons.push('TWO_DIGIT_YEAR');
+      if (y >= 2000 || y + 100 <= refYear + 15) reasons.push('TWO_DIGIT_YEAR');
     }
     return isValidCivilDate(y, mo, d) ? { iso: formatCivilDate(y, mo, d), reasons } : { reasons: ['INVALID_DOB'] };
   }
@@ -436,8 +438,12 @@ export function tryParseTable(
           if (pd.iso) {
             dobIso = pd.iso;
             dobReasons = pd.reasons;
-          } else if (pd.reasons.includes('INVALID_DOB') && !dobReasons.includes('INVALID_DOB')) {
-            dobReasons.push('INVALID_DOB');
+          } else {
+            for (const rr of pd.reasons) {
+              if ((rr === 'INVALID_DOB' || rr === 'DOB_OUT_OF_RANGE') && !dobReasons.includes(rr)) {
+                dobReasons.push(rr);
+              }
+            }
           }
         }
       } else if (role === 'doc') {
@@ -480,8 +486,8 @@ export function tryParseTable(
       type: missingField<PaxTypeCode>(),
       birthday: dobIso
         ? { status: dobReasons.length ? 'review' : 'accepted', value: dobIso, source: 'rule', confidence: dobReasons.length ? 0.65 : 0.98, span: sp, reasons: dobReasons }
-        : dobReasons.includes('INVALID_DOB')
-          ? { status: 'missing', reasons: ['INVALID_DOB'] }
+        : dobReasons.includes('INVALID_DOB') || dobReasons.includes('DOB_OUT_OF_RANGE')
+          ? { status: 'missing', reasons: dobReasons.filter(r => r === 'INVALID_DOB' || r === 'DOB_OUT_OF_RANGE') }
           : missingField<string>(),
       documentType: docType && docCode
         ? { status: docReasons.length ? 'review' : 'accepted', value: docType, source: 'rule', confidence: docReasons.length ? 0.65 : 0.98, span: sp, reasons: docReasons }
@@ -519,7 +525,7 @@ export function tryParseTable(
 
     const data: PassengerData = {};
     const warnings = new Set<ReasonCode>();
-    let needsReview = dobReasons.includes('INVALID_DOB');
+    let needsReview = dobReasons.includes('INVALID_DOB') || dobReasons.includes('DOB_OUT_OF_RANGE');
     for (const k of Object.keys(fields) as (keyof PassengerFields)[]) {
       const f = fields[k];
       for (const r of f.reasons) warnings.add(r);

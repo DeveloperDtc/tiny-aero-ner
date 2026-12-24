@@ -2,7 +2,7 @@
 
 Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100% offline, chi phí API bằng 0, bảo vệ PII ngay trên thiết bị**.
 
-- **Phiên bản & nhánh hiện hành:** **`aab36a7`** (nhánh `main`) gồm 3 phần trong cùng một monorepo:
+- **Phiên bản & nhánh hiện hành:** **`main`** (nền tảng Track A v2 **`aab36a7`**, thêm quy tắc năm sinh 2 số `<2000` & `2k*` + tài liệu mới) gồm 3 phần trong cùng một monorepo:
   1. **`packages/react-native/` (`@datacomvn/tiny-aero-ner`)** — Thư viện **React Native Nitro Module (C++20)** chạy end-to-end **Track A v2**: `rawText → Tokenizer.cpp → Chunker (≤ 512) → Pnr2Engine.cpp → NativeParser.cpp` qua một hàm duy nhất `parse(rawText, flightDate?, today?)`, **0 JS heuristic / 0 regex cue-word / 0 `tryParseGds`**.
   2. **`models/`** — Artifact nhị phân `PNR2` INT8 dùng chung (web hoặc nền tảng khác lấy trực tiếp file trong `models/`):
      - **`models/hiersepcnn-v2/model.pnr2`** (`529,188 B` ≈ `516.8 KB` INT8, **472,946** params, 4 heads gồm `doc_type_head`, SHA-256 `d24d107a...`).
@@ -68,7 +68,7 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 ```bash
 # Lõi nghiên cứu & Rule v0.5
 npm run typecheck                                              # Kiểm tra TypeScript strict
-TZ=UTC npm test && TZ=America/New_York npm test                # 57/57 tests trên 2 múi giờ
+TZ=UTC npm test && TZ=America/New_York npm test                # 58/58 tests trên 2 múi giờ
 npm run eval -- --set data/realistic/test_neon.jsonl --compare --slices
 npm run bench && npm run check:hermes
 

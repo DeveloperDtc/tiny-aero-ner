@@ -282,7 +282,49 @@ ParsedDate parseDateSpan(const std::string& rawSpan, const std::string& todayIso
 
   const std::string folded = Tokenizer::foldAscii(work);
 
-  // Vietnamese prose: "15 thang 3 nam 1995"
+  auto allDigits = [](const std::string& x) {
+    return !x.empty() && std::all_of(x.begin(), x.end(), [](unsigned char ch) { return std::isdigit(ch); });
+  };
+  auto parseTwoK = [](const std::string& x) -> int {
+    if (x.size() < 2 || x.size() > 4 || x[0] != '2' || (x[1] != 'k' && x[1] != 'K')) return -1;
+    for (size_t i = 2; i < x.size(); ++i) {
+      if (!std::isdigit(static_cast<unsigned char>(x[i]))) return -1;
+    }
+    return 2000 + (x.size() > 2 ? std::stoi(x.substr(2)) : 0);
+  };
+  // Shared year resolver for `YYYY`, `YY` (+1..+15y expiry guard), and Vietnamese `2k*` shorthand.
+  auto resolveYear = [&](const std::string& sy, int& outYear, bool& outTwoDigit) -> int {
+    // Returns: 1=ok, 0=invalid format, -1=rejected (res already populated)
+    const int twoKY = parseTwoK(sy);
+    if (twoKY >= 0) {
+      if (twoKY > refYear) {
+        res.notDob = true;
+        res.reasons.push_back("DOB_OUT_OF_RANGE");
+        return -1;
+      }
+      outYear = twoKY;
+      outTwoDigit = false;
+      return 1;
+    }
+    if (!allDigits(sy) || (sy.size() != 2 && sy.size() != 4)) return 0;
+    int y = std::stoi(sy);
+    const bool twoDigit = (sy.size() == 2);
+    if (twoDigit) {
+      const int cent = (refYear / 100) * 100;
+      const int cand2000 = cent + y;
+      if (cand2000 > refYear && cand2000 <= refYear + 15) {
+        res.notDob = true;
+        res.reasons.push_back("DOC_EXPIRED_OR_EXPIRY_CUE");
+        return -1;
+      }
+      y = (cand2000 > refYear) ? (cent - 100 + y) : cand2000;
+    }
+    outYear = y;
+    outTwoDigit = twoDigit;
+    return 1;
+  };
+
+  // Vietnamese prose: "15 thang 3 nam 1995" / "12 thang 9 nam 89" / "12 thang 9 nam 2k"
   {
     const size_t ith = folded.find("thang");
     const size_t ina = folded.find("nam");
@@ -290,11 +332,12 @@ ParsedDate parseDateSpan(const std::string& rawSpan, const std::string& todayIso
       const std::string sd = trimAscii(folded.substr(0, ith));
       const std::string sm = trimAscii(folded.substr(ith + 5, ina - (ith + 5)));
       const std::string sy = trimAscii(folded.substr(ina + 3));
-      auto allDigits = [](const std::string& x) {
-        return !x.empty() && std::all_of(x.begin(), x.end(), [](unsigned char ch) { return std::isdigit(ch); });
-      };
-      if (sd.size() <= 2 && sm.size() <= 2 && allDigits(sd) && allDigits(sm) && sy.size() == 4 && allDigits(sy)) {
-        return finalize(std::stoi(sy), std::stoi(sm), std::stoi(sd), false);
+      if (sd.size() <= 2 && sm.size() <= 2 && allDigits(sd) && allDigits(sm)) {
+        int y = 0;
+        bool twoDigit = false;
+        const int yr = resolveYear(sy, y, twoDigit);
+        if (yr == -1) return res;
+        if (yr == 1) return finalize(y, std::stoi(sm), std::stoi(sd), twoDigit);
       }
     }
   }
@@ -310,23 +353,14 @@ ParsedDate parseDateSpan(const std::string& rawSpan, const std::string& todayIso
     const std::string sm = Tokenizer::toAsciiUpper(folded.substr(ms, i - ms));
     while (i < folded.size() && std::isspace(static_cast<unsigned char>(folded[i]))) i++;
     const std::string sy = folded.substr(i);
-    if ((sd.size() == 1 || sd.size() == 2) && !sm.empty() && (sy.size() == 2 || sy.size() == 4) &&
-        std::all_of(sy.begin(), sy.end(), [](unsigned char ch) { return std::isdigit(ch); })) {
+    if ((sd.size() == 1 || sd.size() == 2) && !sm.empty() && (sy.size() == 2 || sy.size() == 4) && allDigits(sy)) {
       const int m = parseMonthName(sm);
       if (m > 0) {
-        int y = std::stoi(sy);
-        const bool twoDigit = (sy.size() == 2);
-        if (twoDigit) {
-          const int cent = (refYear / 100) * 100;
-          const int cand2000 = cent + y;
-          if (cand2000 > refYear && cand2000 <= refYear + 15) {
-            res.notDob = true;
-            res.reasons.push_back("DOC_EXPIRED_OR_EXPIRY_CUE");
-            return res;
-          }
-          y = (cand2000 > refYear) ? (cent - 100 + y) : cand2000;
-        }
-        return finalize(y, m, std::stoi(sd), twoDigit);
+        int y = 0;
+        bool twoDigit = false;
+        const int yr = resolveYear(sy, y, twoDigit);
+        if (yr == -1) return res;
+        if (yr == 1) return finalize(y, m, std::stoi(sd), twoDigit);
       }
     }
   }
@@ -335,68 +369,44 @@ ParsedDate parseDateSpan(const std::string& rawSpan, const std::string& todayIso
   {
     std::vector<std::string> parts;
     std::string cur;
+    bool wsAfterChar = false;
+    bool validChars = true;
     for (char c : work) {
       if (std::isdigit(static_cast<unsigned char>(c)) || c == 'k' || c == 'K') {
+        if (wsAfterChar) { validChars = false; break; }
         cur.push_back(c);
       } else if (c == '/' || c == '-' || c == '.') {
-        if (cur.empty()) { parts.clear(); break; }
+        if (cur.empty()) { validChars = false; break; }
         parts.push_back(cur);
         cur.clear();
-      } else if (!std::isspace(static_cast<unsigned char>(c))) {
-        parts.clear();
-        cur.clear();
+        wsAfterChar = false;
+      } else if (std::isspace(static_cast<unsigned char>(c))) {
+        if (!cur.empty()) wsAfterChar = true;
+      } else {
+        validChars = false;
         break;
       }
     }
-    if (!cur.empty()) parts.push_back(cur);
-    auto allDig = [](const std::string& x) {
-      return !x.empty() && std::all_of(x.begin(), x.end(), [](unsigned char ch) { return std::isdigit(ch); });
-    };
-    auto parseTwoK = [&](const std::string& x) -> int {
-      if (x.size() < 2 || x.size() > 4 || x[0] != '2' || (x[1] != 'k' && x[1] != 'K')) return -1;
-      for (size_t i = 2; i < x.size(); ++i) {
-        if (!std::isdigit(static_cast<unsigned char>(x[i]))) return -1;
-      }
-      return 2000 + (x.size() > 2 ? std::stoi(x.substr(2)) : 0);
-    };
-    if (parts.size() == 3 && allDig(parts[0]) && allDig(parts[1]) &&
+    if (validChars && !cur.empty()) parts.push_back(cur);
+    if (validChars && parts.size() == 3 && allDigits(parts[0]) && allDigits(parts[1]) &&
         parts[0].size() <= 4 && parts[1].size() <= 2) {
-      const int twoKY = parseTwoK(parts[2]);
-      const bool validYearPart = (twoKY >= 0) || (allDig(parts[2]) && (parts[2].size() == 2 || parts[2].size() == 4));
-      if (validYearPart) {
-        int a = std::stoi(parts[0]);
-        int b = std::stoi(parts[1]);
+      int a = std::stoi(parts[0]);
+      int b = std::stoi(parts[1]);
+      if (parts[0].size() == 4 && allDigits(parts[2]) && parts[2].size() == 2) {
+        return finalize(a, b, std::stoi(parts[2]), false);
+      }
+      if (parts[0].size() <= 2) {
         int c = 0;
         bool twoDigit = false;
-        if (twoKY >= 0) {
-          if (twoKY > refYear) {
-            res.notDob = true;
-            res.reasons.push_back("DOB_OUT_OF_RANGE");
-            return res;
+        const int yr = resolveYear(parts[2], c, twoDigit);
+        if (yr == -1) return res;
+        if (yr == 1) {
+          if (a <= 12 && b > 12 && b <= 31) {
+            std::swap(a, b);
+            res.reasons.push_back("AMBIGUOUS_DATE_ORDER");
           }
-          c = twoKY;
-        } else {
-          if (parts[0].size() == 4) {
-            return finalize(a, b, std::stoi(parts[2]), false);
-          }
-          c = std::stoi(parts[2]);
-          twoDigit = (parts[2].size() == 2);
-          if (twoDigit) {
-            const int cent = (refYear / 100) * 100;
-            const int cand2000 = cent + c;
-            if (cand2000 > refYear && cand2000 <= refYear + 15) {
-              res.notDob = true;
-              res.reasons.push_back("DOC_EXPIRED_OR_EXPIRY_CUE");
-              return res;
-            }
-            c = (cand2000 > refYear) ? (cent - 100 + c) : cand2000;
-          }
+          return finalize(c, b, a, twoDigit);
         }
-        if (a <= 12 && b > 12 && b <= 31) {
-          std::swap(a, b);
-          res.reasons.push_back("AMBIGUOUS_DATE_ORDER");
-        }
-        return finalize(c, b, a, twoDigit);
       }
     }
   }

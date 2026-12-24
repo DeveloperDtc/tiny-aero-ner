@@ -60,6 +60,15 @@ function expandTwoDigitYear(yy: number, referenceYear: number): number {
   return candidate > referenceYear ? candidate - 100 : candidate;
 }
 
+/**
+ * Requires review for 2-digit birth years >= 2000 OR near-future expiry-like years
+ * (`2027..2041` when `refYear=2026`, folded to `1927..1941`) so passport expiry
+ * dates like `15/03/30` / `15MAR30` are never silently auto-accepted as 1930 DOBs.
+ */
+function shouldReviewTwoDigitYear(expandedYear: number, referenceYear: number): boolean {
+  return expandedYear >= 2000 || expandedYear + 100 <= referenceYear + 15;
+}
+
 /** Parses Vietnamese "2k" year shorthand: `2k`->2000, `2k1`->2001, `2k10`->2010 (bounded <= refYear). */
 function parseTwoKYear(raw: string, referenceYear: number): number | null {
   const m = raw.match(/^2[kK](\d{0,2})$/);
@@ -264,23 +273,33 @@ export function detectDates(
   for (let i = 0; i < tokens.length; i++) {
     const t0 = tokens[i];
 
-    // 1. Vietnamese prose: "[ngày] D tháng M năm YYYY"
+    // 1. Vietnamese prose: "[ngày] D tháng M năm YYYY | YY | 2k*"
     if (
       t0.kind === 'digits' &&
       i + 4 < tokens.length &&
       tokens[i + 1].fold === VIETNAMESE_MONTH_WORD &&
       tokens[i + 2].kind === 'digits' &&
       tokens[i + 3].fold === VIETNAMESE_YEAR_WORD &&
-      tokens[i + 4].kind === 'digits' &&
-      tokens[i + 4].clean.length === 4
+      (tokens[i + 4].kind === 'digits' || tokens[i + 4].kind === 'alnum')
     ) {
-      const start = i > 0 && tokens[i - 1].fold === VIETNAMESE_DAY_WORD ? i - 1 : i;
-      const d = Number(t0.clean);
-      const m = Number(tokens[i + 2].clean);
-      const y = Number(tokens[i + 4].clean);
-      results.push(classifyDateCandidate(tokens, raw, start, i + 5, y, m, d, [], todayIso));
-      i += 4;
-      continue;
+      const yTok = tokens[i + 4];
+      const twoKY = yTok.kind === 'alnum' ? parseTwoKYear(yTok.clean, refYear) : null;
+      const is4d = yTok.kind === 'digits' && yTok.clean.length === 4;
+      const is2d = yTok.kind === 'digits' && yTok.clean.length === 2;
+      if (twoKY !== null || is4d || is2d) {
+        const start = i > 0 && tokens[i - 1].fold === VIETNAMESE_DAY_WORD ? i - 1 : i;
+        const d = Number(t0.clean);
+        const m = Number(tokens[i + 2].clean);
+        const reasons: ReasonCode[] = [];
+        let y = twoKY !== null ? twoKY : Number(yTok.clean);
+        if (is2d) {
+          y = expandTwoDigitYear(y, refYear);
+          if (shouldReviewTwoDigitYear(y, refYear)) reasons.push('TWO_DIGIT_YEAR');
+        }
+        results.push(classifyDateCandidate(tokens, raw, start, i + 5, y, m, d, reasons, todayIso));
+        i += 4;
+        continue;
+      }
     }
 
     // 2.0 OCR/typo date with double separator ("15//03/1995") or letter O/o for 0 ("O1/03/1995")
@@ -352,7 +371,7 @@ export function detectDates(
         let y = twoKY !== null ? twoKY : Number(c);
         if (twoKY === null && c.length === 2) {
           y = expandTwoDigitYear(y, refYear);
-          if (y >= 2000) reasons.push('TWO_DIGIT_YEAR');
+          if (shouldReviewTwoDigitYear(y, refYear)) reasons.push('TWO_DIGIT_YEAR');
         }
         let d = n1;
         let m = n2;
@@ -399,7 +418,7 @@ export function detectDates(
         let y = Number(gds[3]);
         if (gds[3].length === 2) {
           y = expandTwoDigitYear(y, refYear);
-          if (y >= 2000) reasons.push('TWO_DIGIT_YEAR');
+          if (shouldReviewTwoDigitYear(y, refYear)) reasons.push('TWO_DIGIT_YEAR');
         }
         results.push(classifyDateCandidate(tokens, raw, i, i + 1, y, m, d, reasons, todayIso));
         continue;
@@ -422,7 +441,7 @@ export function detectDates(
       let y = Number(tokens[i + 2].clean);
       if (tokens[i + 2].clean.length === 2) {
         y = expandTwoDigitYear(y, refYear);
-        if (y >= 2000) reasons.push('TWO_DIGIT_YEAR');
+        if (shouldReviewTwoDigitYear(y, refYear)) reasons.push('TWO_DIGIT_YEAR');
       }
       results.push(classifyDateCandidate(tokens, raw, i, i + 3, y, m, d, reasons, todayIso));
       i += 2;

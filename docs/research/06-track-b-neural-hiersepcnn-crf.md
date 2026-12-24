@@ -141,7 +141,7 @@ Hai phiên review read-only đã **chẩn đoán đúng bản chất** (điểm 
   - Head 3 Link: **`340 / 340` (`100.000%`)**, `maxDiff = 1.19e-6`
 - **Độ trễ Node JIT (Apple M2, `test_neon` 100 msgs):** `p50 = 9.58 ms`, `p95 = 17.49 ms`, `mean = 10.17 ms` (giảm từ `17.59 / 32.71 ms` trước tối ưu padding CharCNN).
 - **Danh sách lớn (safe chunking ≤ 256 tokens/chunk):** `200` khách → `200/200 pax` trong `622 ms`.
-- **Tests & Build (snapshot Iter 3 `0a27e72`):** `npm run typecheck` (0 lỗi), `TZ=UTC` + `TZ=America/New_York` (`56/56 PASS`), `hermesc` (`28/28` module 0 lỗi), Expo export lịch sử (`635 modules → 1.9 MB .hbc`, 0 lỗi). *(Hiện hành tại `aab36a7`: `57/57 PASS`.)*
+- **Tests & Build (snapshot Iter 3 `0a27e72`):** `npm run typecheck` (0 lỗi), `TZ=UTC` + `TZ=America/New_York` (`56/56 PASS`), `hermesc` (`28/28` module 0 lỗi), Expo export lịch sử (`635 modules → 1.9 MB .hbc`, 0 lỗi). *(Hiện hành trên `main`: `58/58 PASS`.)*
 
 ---
 

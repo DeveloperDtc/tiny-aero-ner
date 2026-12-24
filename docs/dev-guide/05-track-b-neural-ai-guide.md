@@ -59,7 +59,7 @@ const safeRes = applyDisagreementGuard(ruleRes, aiRes);
 - **Xem số liệu mới nhất ngay trên terminal (tổng `980` mẫu / `1,762` khách):**
 
 ```bash
-npm test                                                                          # 57 tests (8 suites)
+npm test                                                                          # 58 tests (8 suites)
 node scripts/evaluate.ts --set test_neon --neural --compare --guard               # 100 tin Zalo
 node scripts/evaluate.ts --set sealed_v2 --neural --compare --guard               # 300 tin khó
 node scripts/evaluate.ts --set sealed --neural --compare --guard                  # 300 tin sealed v1
@@ -67,6 +67,15 @@ node scripts/evaluate.ts --set multi_msg_paste --neural --compare --guard       
 node scripts/evaluate.ts --set data/distill/opus_hard_cases.jsonl --neural --compare --guard  # 80 case siêu khó (Opus 5.6)
 node scripts/evaluate.ts --set data/distill/neon_hard_cases.jsonl --neural --compare --guard  # 80 case siêu khó (Gemini 4 Neon)
 ```
+
+> **Lưu ý chọn checkpoint Track B (`models/hiersepcnn-v1/`):** Bản `v1` đang nằm trên `main` là **Iter 5** (`132.7 KB` INT8, giảm mạnh khách ảo trên `multi_msg_paste`/`test_neon`). Chi tiết Iter 3 → Iter 4 → Iter 5 được ghi tại mục 7 tài liệu nghiên cứu.
+
+---
+
+## 5. Tài liệu chuyên sâu liên quan
+
+- Chi tiết nghiên cứu, số liệu từng vòng, bootstrap CI, lệnh retrain đầy đủ: [06-track-b-neural-hiersepcnn-crf.md](../research/06-track-b-neural-hiersepcnn-crf.md)
+- Nhật ký quyết định kiến trúc (ADR-006 / ADR-007): [05-decision-log-and-escalation-criteria.md](../research/05-decision-log-and-escalation-criteria.md)
 
 ---
 
@@ -85,12 +94,3 @@ if (runner instanceof NitroRunner) {
 
 - **Khác biệt lớn nhất so với Track B TS:** toàn bộ `Tokenizer` → `Chunker (≤ 512)` → `HierSepCNN_CRF 4-head` → xác thực lịch/CCCD/tuổi chạy **100% trong C++20** (0 JS heuristic, 0 `tryParseGds`, 0 regex cue-word).
 - **Tài liệu kỹ thuật chi tiết:** [07-track-a-end-to-end-nitro-v2.md](../research/07-track-a-end-to-end-nitro-v2.md) và [`packages/react-native/README.md`](../../packages/react-native/README.md).
-
-> **Lưu ý chọn checkpoint:** Bản đang ship trên `main` là **Iter 3** (thắng **5/6** bộ benchmark, vượt `Rule v0.5` **`+12.4` đến `+23.0 pp PEM`** trên 3 bộ mù mới với **`0` bịa dữ liệu / `0` tráo khách**). Kết quả thực nghiệm **Iter 4** (`multi_msg_paste` lên `79.8%` / `Ph 20`, nhưng `sealed_v1` tụt nhẹ do tỷ lệ trộn 23% quá cao và dừng sớm EP 03/8) được ghi minh bạch ở mục 7 tài liệu nghiên cứu để làm **Iter 5** cân bằng hơn.
-
----
-
-## 5. Tài liệu chuyên sâu liên quan
-
-- Chi tiết nghiên cứu, số liệu từng vòng, bootstrap CI, lệnh retrain đầy đủ: [06-track-b-neural-hiersepcnn-crf.md](../research/06-track-b-neural-hiersepcnn-crf.md)
-- Nhật ký quyết định kiến trúc (ADR-006): [05-decision-log-and-escalation-criteria.md](../research/05-decision-log-and-escalation-criteria.md)

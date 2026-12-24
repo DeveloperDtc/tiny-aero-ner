@@ -93,29 +93,42 @@ export function parseNeuralDateSpan(
     return { iso, reasons };
   };
 
-  // Vietnamese prose: "15 tháng 3 năm 1995"
-  const mVn = work.match(/^(\d{1,2})\s*th[aá]ng\s*(\d{1,2})\s*n[aă]m\s*(\d{4})$/i);
-  if (mVn) {
-    return finalize(Number(mVn[3]), Number(mVn[2]), Number(mVn[1]), false);
-  }
-
-  // GDS alphanumeric: "15MAR1995" / "15MAR95" / "15MAR30"
-  const mGds = work.toUpperCase().match(/^(\d{1,2})\s*([A-Z]{3,9})\s*(\d{2,4})$/);
-  if (mGds && MONTH_MAP[mGds[2].toLowerCase()]) {
-    const d = Number(mGds[1]);
-    const m = MONTH_MAP[mGds[2].toLowerCase()];
-    let y = Number(mGds[3]);
-    const twoDigit = mGds[3].length === 2;
+  // Resolves `YYYY`, `YY` (expiry guard +1..+15y), or Vietnamese `2k*` shorthand (`2k`->2000, `2k10`->2010).
+  const resolveYear = (yStr: string): { year?: number; twoDigit: boolean; err?: ParsedNeuralDate } => {
+    if (/^2[kK]\d{0,2}$/.test(yStr)) {
+      const y = 2000 + (yStr.length > 2 ? Number(yStr.slice(2)) : 0);
+      if (y > refYear) return { twoDigit: false, err: { notDob: true, reasons: ['DOB_OUT_OF_RANGE'] } };
+      return { year: y, twoDigit: false };
+    }
+    if (!/^\d{2}$|^\d{4}$/.test(yStr)) return { twoDigit: false, err: { reasons: ['INVALID_DOB'] } };
+    let y = Number(yStr);
+    const twoDigit = yStr.length === 2;
     if (twoDigit) {
       const cent = Math.floor(refYear / 100) * 100;
       const cand2000 = cent + y;
       // Years 1..15 in the future (`2027..2041`) are almost always passport expiry (`15MAR30`), NOT 1930 DOB!
       if (cand2000 > refYear && cand2000 <= refYear + 15) {
-        return { notDob: true, reasons: ['DOC_EXPIRED_OR_EXPIRY_CUE'] };
+        return { twoDigit: true, err: { notDob: true, reasons: ['DOC_EXPIRED_OR_EXPIRY_CUE'] } };
       }
       y = cand2000 > refYear ? cent - 100 + y : cand2000;
     }
-    return finalize(y, m, d, twoDigit);
+    return { year: y, twoDigit };
+  };
+
+  // Vietnamese prose: "15 tháng 3 năm 1995" / "12 tháng 9 năm 89" / "12 tháng 9 năm 2k"
+  const mVn = work.match(/^(\d{1,2})\s*th[aá]ng\s*(\d{1,2})\s*n[aă]m\s*(\d{2,4}|2[kK]\d{0,2})$/i);
+  if (mVn) {
+    const ry = resolveYear(mVn[3]);
+    if (ry.err || ry.year === undefined) return ry.err ?? { reasons: ['INVALID_DOB'] };
+    return finalize(ry.year, Number(mVn[2]), Number(mVn[1]), ry.twoDigit);
+  }
+
+  // GDS alphanumeric: "15MAR1995" / "15MAR95" / "15MAR30"
+  const mGds = work.toUpperCase().match(/^(\d{1,2})\s*([A-Z]{3,9})\s*(\d{2,4})$/);
+  if (mGds && MONTH_MAP[mGds[2].toLowerCase()]) {
+    const ry = resolveYear(mGds[3]);
+    if (ry.err || ry.year === undefined) return ry.err ?? { reasons: ['INVALID_DOB'] };
+    return finalize(ry.year, MONTH_MAP[mGds[2].toLowerCase()], Number(mGds[1]), ry.twoDigit);
   }
 
   // Numeric separated (anchored): YYYY-MM-DD / DD/MM/YYYY / DD-MM-YY / DD.MM.YYYY / DD/MM/2k5
@@ -123,33 +136,17 @@ export function parseNeuralDateSpan(
   if (mSep) {
     let a = Number(mSep[1]);
     let b = Number(mSep[2]);
-    let c = 0;
-    let twoDigit = false;
-    if (/^2[kK]\d{0,2}$/.test(mSep[3])) {
-      c = 2000 + (mSep[3].length > 2 ? Number(mSep[3].slice(2)) : 0);
-      if (c > refYear) {
-        return { notDob: true, reasons: ['DOB_OUT_OF_RANGE'] };
-      }
-    } else {
-      c = Number(mSep[3]);
-      if (mSep[1].length === 4) {
-        return finalize(a, b, c, false);
-      }
-      twoDigit = mSep[3].length === 2;
-      if (twoDigit) {
-        const cent = Math.floor(refYear / 100) * 100;
-        const cand2000 = cent + c;
-        if (cand2000 > refYear && cand2000 <= refYear + 15) {
-          return { notDob: true, reasons: ['DOC_EXPIRED_OR_EXPIRY_CUE'] };
-        }
-        c = cand2000 > refYear ? cent - 100 + c : cand2000;
-      }
+    if (mSep[1].length === 4 && /^\d{2}$/.test(mSep[3])) {
+      return finalize(a, b, Number(mSep[3]), false);
     }
+    if (mSep[1].length > 2) return { reasons: ['INVALID_DOB'] };
+    const ry = resolveYear(mSep[3]);
+    if (ry.err || ry.year === undefined) return ry.err ?? { reasons: ['INVALID_DOB'] };
     if (a <= 12 && b > 12 && b <= 31) {
       const tmp = a; a = b; b = tmp;
       reasons.push('AMBIGUOUS_DATE_ORDER');
     }
-    return finalize(c, b, a, twoDigit);
+    return finalize(ry.year, b, a, ry.twoDigit);
   }
 
   // Compact 8 digits DDMMYYYY (strictly anchored — no digit stripping from arbitrary junk!)

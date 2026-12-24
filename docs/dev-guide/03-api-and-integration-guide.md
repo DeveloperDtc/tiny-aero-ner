@@ -120,7 +120,7 @@ Mỗi trường trong `passenger.fields` đều có kiểu `FieldResult<T>`:
 | | `FLIGHT_NO_REJECTED` | Đã phát hiện là mã chuyến bay / ngày bay nên loại khỏi ô giấy tờ / DOB. |
 | | `DOC_EXPIRED_OR_EXPIRY_CUE` | Ngày đi kèm nhãn `Ngày cấp`/`Hết hạn` hoặc nằm ở tương lai — không phải ngày sinh. |
 | **Ngày sinh & Loại khách** | `AMBIGUOUS_DATE_ORDER` | Ngày nhập theo thứ tự `MM/DD/YYYY` thay vì `DD/MM/YYYY` — cần kiểm tra lại. |
-| | `TWO_DIGIT_YEAR` | Năm sinh chỉ có 2 chữ số (ví dụ `15MAR95`) — hệ thống đã suy thế kỷ, cần xác nhận. |
+| | `TWO_DIGIT_YEAR` | Năm sinh chỉ có 2 chữ số từ năm `2000` trở đi (vd `05JUN10`, `01/01/00`) hoặc rơi vào dải nghi hạn hộ chiếu `+1..+15` năm (vd `15/03/30`) — cần xác nhận. *(Năm `< 2000` như `99/85/95` và ký hiệu `2k*` như `2k/2k1/2k10` được tự `accepted`.)* |
 | | `INCOMPLETE_DOB_YEAR_ONLY` | Chỉ có năm sinh (ví dụ `sn 1995`), thiếu ngày/tháng. Hệ thống **không** tự bịa `01/01`. |
 | | `INVALID_DOB` | Ngày không tồn tại trên lịch (ví dụ `31/02/1995`). |
 | | `DOB_OUT_OF_RANGE` | Ngày sinh nằm ngoài khoảng tuổi hợp lệ của LBA (`ADT`/`CHD`/`INF`). |
