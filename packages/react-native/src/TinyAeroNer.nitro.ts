@@ -7,8 +7,8 @@ import type { HybridObject } from 'react-native-nitro-modules';
  * and Android run the exact same `PNR2` INT8 neural inference kernel without
  * duplicating Swift/Kotlin code.
  *
- * Both `NitroRunner` (React Native production) and `PureTsRunner` (Expo Go /
- * Web / Node) consume the exact same `model.pnr2` (~132.7 KB INT8) binary.
+ * Both `NitroRunner` (React Native production) and `PureTsRunner` (pure TS)
+ * consume the exact same `PNR2` INT8 binary (`v1` ~133 KB or `v2` ~517 KB).
  */
 export interface TinyAeroNer extends HybridObject<{
   ios: 'c++';
@@ -21,11 +21,11 @@ export interface TinyAeroNer extends HybridObject<{
   getEngineInfo(): string;
 
   /**
-   * Loads a `PNR2` INT8 binary model (`model.pnr2`, ~132.7 KB) into C++ memory
+   * Loads a `PNR2` INT8 binary model (`v1` ~133 KB or `v2` ~517 KB) into C++ memory
    * once for reuse across inference calls.
    *
-   * Validates the 4-byte `PNR2` magic header and metadata length before
-   * retaining the model buffer.
+   * Validates the 4-byte `PNR2` magic header, metadata JSON, dynamic config bounds,
+   * and tensor shapes before replacing the loaded model atomically.
    */
   loadModel(weightsBuffer: ArrayBuffer): boolean;
 
@@ -35,11 +35,16 @@ export interface TinyAeroNer extends HybridObject<{
   isModelLoaded(): boolean;
 
   /**
-   * Runs passenger NER inference on a JSON-serialized request and returns a
-   * JSON-serialized response.
-   *
-   * Currently returns a structured placeholder stub JSON until the ~300-line
-   * C++ `PNR2` (`HierSepCNN_CRF`) inference kernel is ported after Iter 5.
+   * End-to-end native C++20 extraction:
+   * `rawText` -> C++ Tokenizer -> Chunker (<=512) -> `PNR2` INT8 model
+   * -> pure Biaffine assignment -> deterministic calendar/CCCD/age validation
+   * -> `ParseResult` JSON string. Zero JS parsing or JS heuristics.
+   */
+  parse(rawText: string, flightDate?: string, today?: string): string;
+
+  /**
+   * Low-level tensor inference entrypoint (`{"tokens":[...]}` -> JSON).
+   * Kept for mathematical parity testing and micro-benchmarking.
    */
   inferJson(inputJson: string): string;
 }

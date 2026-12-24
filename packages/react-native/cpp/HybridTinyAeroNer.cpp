@@ -1,4 +1,5 @@
 #include "HybridTinyAeroNer.hpp"
+#include "NativeParser.hpp"
 
 #include <cstdio>
 #include <exception>
@@ -15,8 +16,7 @@ std::string HybridTinyAeroNer::getEngineInfo() {
     char msBuf[32];
     std::snprintf(msBuf, sizeof(msBuf), "%.4f", _engine.lastInferenceMs());
 
-    const size_t params =
-        _engine.isModelLoaded() ? _engine.paramCount() : Pnr2Engine::EXPECTED_PARAMS;
+    const size_t params = _engine.isModelLoaded() ? _engine.paramCount() : 0;
 
     std::ostringstream json;
     json << "{"
@@ -67,6 +67,21 @@ bool HybridTinyAeroNer::isModelLoaded() {
     return _engine.isModelLoaded();
   } catch (...) {
     return false;
+  }
+}
+
+std::string HybridTinyAeroNer::parse(const std::string& rawText,
+                                   const std::optional<std::string>& flightDate,
+                                   const std::optional<std::string>& today) {
+  try {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return NativeParser::parseToJson(_engine, rawText,
+                                     flightDate.value_or(""),
+                                     today.value_or(""));
+  } catch (const std::exception& e) {
+    return Pnr2Engine::makeErrorJson(e.what());
+  } catch (...) {
+    return Pnr2Engine::makeErrorJson("Unknown native error in parse");
   }
 }
 

@@ -45,8 +45,6 @@ constexpr const char* SPAN_LABEL_NAMES[6] = {
     "DATE_OTHER",
 };
 
-constexpr int BLOCK_DILATIONS[Pnr2Engine::NUM_BLOCKS] = {1, 2, 4, 1, 2, 4};
-
 constexpr uint16_t packCharFactor(uint8_t base,
                                   uint8_t caze,
                                   uint8_t mod,
@@ -491,7 +489,7 @@ private:
     }
     out.isInt = false;
     out.numVal = d;
-    out.intVal = static_cast<int64_t>(d);
+    out.intVal = (d >= -9e18 && d <= 9e18) ? static_cast<int64_t>(d) : 0;
     return true;
   }
 
@@ -768,23 +766,24 @@ inline void layerNormRow(const float* __restrict x,
   }
 }
 
-template <size_t InDim, size_t OutDim>
-inline void linearRowFixed(const float* __restrict x,
-                           const float* __restrict w,
-                           const float* __restrict b,
-                           float* __restrict out) noexcept {
+inline void linearRowDyn(const float* __restrict x,
+                         const float* __restrict w,
+                         const float* __restrict b,
+                         size_t inDim,
+                         size_t outDim,
+                         float* __restrict out) noexcept {
   size_t o = 0;
-  for (; o + 4 <= OutDim; o += 4) {
-    const float* __restrict w0 = w + (o + 0) * InDim;
-    const float* __restrict w1 = w + (o + 1) * InDim;
-    const float* __restrict w2 = w + (o + 2) * InDim;
-    const float* __restrict w3 = w + (o + 3) * InDim;
+  for (; o + 4 <= outDim; o += 4) {
+    const float* __restrict w0 = w + (o + 0) * inDim;
+    const float* __restrict w1 = w + (o + 1) * inDim;
+    const float* __restrict w2 = w + (o + 2) * inDim;
+    const float* __restrict w3 = w + (o + 3) * inDim;
     float a00 = 0.0f, a01 = 0.0f, a02 = 0.0f, a03 = 0.0f;
     float a10 = 0.0f, a11 = 0.0f, a12 = 0.0f, a13 = 0.0f;
     float a20 = 0.0f, a21 = 0.0f, a22 = 0.0f, a23 = 0.0f;
     float a30 = 0.0f, a31 = 0.0f, a32 = 0.0f, a33 = 0.0f;
     size_t i = 0;
-    for (; i + 4 <= InDim; i += 4) {
+    for (; i + 4 <= inDim; i += 4) {
       const float x0 = x[i];
       const float x1 = x[i + 1];
       const float x2 = x[i + 2];
@@ -798,73 +797,53 @@ inline void linearRowFixed(const float* __restrict x,
     float r1 = b[o + 1] + ((a10 + a11) + (a12 + a13));
     float r2 = b[o + 2] + ((a20 + a21) + (a22 + a23));
     float r3 = b[o + 3] + ((a30 + a31) + (a32 + a33));
-    for (; i < InDim; ++i) {
+    for (; i < inDim; ++i) {
       const float xv = x[i];
-      r0 += xv * w0[i];
-      r1 += xv * w1[i];
-      r2 += xv * w2[i];
-      r3 += xv * w3[i];
+      r0 += xv * w0[i]; r1 += xv * w1[i]; r2 += xv * w2[i]; r3 += xv * w3[i];
     }
-    out[o + 0] = r0;
-    out[o + 1] = r1;
-    out[o + 2] = r2;
-    out[o + 3] = r3;
+    out[o + 0] = r0; out[o + 1] = r1; out[o + 2] = r2; out[o + 3] = r3;
   }
-  for (; o < OutDim; ++o) {
-    const float* __restrict wRow = w + o * InDim;
+  for (; o < outDim; ++o) {
+    const float* __restrict wRow = w + o * inDim;
     float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
     size_t i = 0;
-    for (; i + 4 <= InDim; i += 4) {
-      s0 += x[i] * wRow[i];
-      s1 += x[i + 1] * wRow[i + 1];
-      s2 += x[i + 2] * wRow[i + 2];
-      s3 += x[i + 3] * wRow[i + 3];
+    for (; i + 4 <= inDim; i += 4) {
+      s0 += x[i] * wRow[i]; s1 += x[i + 1] * wRow[i + 1];
+      s2 += x[i + 2] * wRow[i + 2]; s3 += x[i + 3] * wRow[i + 3];
     }
     float acc = b[o] + ((s0 + s1) + (s2 + s3));
-    for (; i < InDim; ++i) {
-      acc += x[i] * wRow[i];
-    }
+    for (; i < inDim; ++i) acc += x[i] * wRow[i];
     out[o] = acc;
   }
 }
 
-/**
- * Conv1d over `[len, InC]` -> `[outLen, OutC]` with pre-transposed weight `[OutC, K, InC]`
- * so the inner loop over `InC` is contiguous and auto-vectorizes cleanly with NEON/SSE.
- */
-template <size_t InC, size_t OutC, size_t K>
-inline void conv1dGeluTransposed(const float* __restrict x,
-                                 size_t len,
-                                 const float* __restrict wTransposed, // [OutC, K, InC]
-                                 const float* __restrict b,
-                                 float* __restrict out,
-                                 size_t outLen) noexcept {
-  constexpr int pad = static_cast<int>((K - 1) >> 1U);
+inline void conv1dGeluDyn(const float* __restrict x,
+                          size_t len,
+                          size_t inC,
+                          size_t outC,
+                          size_t k,
+                          const float* __restrict wTransposed,
+                          const float* __restrict b,
+                          float* __restrict out,
+                          size_t outLen) noexcept {
+  const int pad = static_cast<int>((k - 1) >> 1U);
   const size_t limit = std::min(len, outLen);
   for (size_t t = 0; t < limit; ++t) {
-    float* __restrict tOut = out + t * OutC;
-    for (size_t o = 0; o < OutC; ++o) {
-      float s0 = 0.0f;
-      float s1 = 0.0f;
-      float s2 = 0.0f;
-      float s3 = 0.0f;
-      float tail = b[o];
-      const float* __restrict woBase = wTransposed + o * K * InC;
-      for (size_t j = 0; j < K; ++j) {
+    float* __restrict tOut = out + t * outC;
+    for (size_t o = 0; o < outC; ++o) {
+      float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f, tail = b[o];
+      const float* __restrict woBase = wTransposed + o * k * inC;
+      for (size_t j = 0; j < k; ++j) {
         const int srcT = static_cast<int>(t) + static_cast<int>(j) - pad;
         if (srcT >= 0 && static_cast<size_t>(srcT) < len) {
-          const float* __restrict xRow = x + static_cast<size_t>(srcT) * InC;
-          const float* __restrict wRow = woBase + j * InC;
+          const float* __restrict xRow = x + static_cast<size_t>(srcT) * inC;
+          const float* __restrict wRow = woBase + j * inC;
           size_t c = 0;
-          for (; c + 4 <= InC; c += 4) {
-            s0 += xRow[c] * wRow[c];
-            s1 += xRow[c + 1] * wRow[c + 1];
-            s2 += xRow[c + 2] * wRow[c + 2];
-            s3 += xRow[c + 3] * wRow[c + 3];
+          for (; c + 4 <= inC; c += 4) {
+            s0 += xRow[c] * wRow[c]; s1 += xRow[c + 1] * wRow[c + 1];
+            s2 += xRow[c + 2] * wRow[c + 2]; s3 += xRow[c + 3] * wRow[c + 3];
           }
-          for (; c < InC; ++c) {
-            tail += xRow[c] * wRow[c];
-          }
+          for (; c < inC; ++c) tail += xRow[c] * wRow[c];
         }
       }
       tOut[o] = gelu(tail + ((s0 + s1) + (s2 + s3)));
@@ -872,33 +851,43 @@ inline void conv1dGeluTransposed(const float* __restrict x,
   }
 }
 
-/**
- * Depthwise Conv1d with dilation over `[seqT, Dim]` with pre-transposed weight `[K, Dim]`
- * so the inner loop over `Dim=64` is a pure contiguous SIMD vector FMA.
- */
-template <size_t Dim, size_t K>
-inline void depthwiseConv1dDilatedTransposed(const float* __restrict x,
-                                             size_t seqT,
-                                             const float* __restrict wTransposed, // [K, Dim]
-                                             const float* __restrict b,
-                                             int dilation,
-                                             float* __restrict out) noexcept {
-  const int pad = static_cast<int>((K - 1) >> 1U) * dilation;
+inline void depthwiseConv1dDilatedDyn(const float* __restrict x,
+                                      size_t seqT,
+                                      size_t dim,
+                                      size_t k,
+                                      const float* __restrict wTransposed,
+                                      const float* __restrict b,
+                                      int dilation,
+                                      float* __restrict out) noexcept {
+  const int pad = static_cast<int>((k - 1) >> 1U) * dilation;
   for (size_t t = 0; t < seqT; ++t) {
-    float* __restrict tOut = out + t * Dim;
-    for (size_t d = 0; d < Dim; ++d) {
-      tOut[d] = b[d];
-    }
-    for (size_t j = 0; j < K; ++j) {
+    float* __restrict tOut = out + t * dim;
+    for (size_t d = 0; d < dim; ++d) tOut[d] = b[d];
+    for (size_t j = 0; j < k; ++j) {
       const int srcT = static_cast<int>(t) + static_cast<int>(j) * dilation - pad;
       if (srcT >= 0 && static_cast<size_t>(srcT) < seqT) {
-        const float* __restrict xRow = x + static_cast<size_t>(srcT) * Dim;
-        const float* __restrict wRow = wTransposed + j * Dim;
-        for (size_t d = 0; d < Dim; ++d) {
-          tOut[d] += xRow[d] * wRow[d];
-        }
+        const float* __restrict xRow = x + static_cast<size_t>(srcT) * dim;
+        const float* __restrict wRow = wTransposed + j * dim;
+        for (size_t d = 0; d < dim; ++d) tOut[d] += xRow[d] * wRow[d];
       }
     }
+  }
+}
+
+inline void spanReprDyn(const float* __restrict h,
+                        size_t dim,
+                        int32_t s,
+                        int32_t e,
+                        float* __restrict out) noexcept {
+  const float* __restrict sPtr = h + static_cast<size_t>(s) * dim;
+  const float* __restrict ePtr = h + static_cast<size_t>(e - 1) * dim;
+  const float inv = 1.0f / static_cast<float>(std::max<int32_t>(1, e - s));
+  for (size_t d = 0; d < dim; ++d) {
+    out[d] = sPtr[d];
+    out[dim + d] = ePtr[d];
+    float sum = 0.0f;
+    for (int32_t t = s; t < e; ++t) sum += h[static_cast<size_t>(t) * dim + d];
+    out[dim * 2 + d] = sum * inv;
   }
 }
 
@@ -929,25 +918,6 @@ std::vector<float> transposeDepthwiseWeight(const std::vector<float>& w,
   return out;
 }
 
-inline void spanRepr(const float* __restrict h,
-                     int32_t s,
-                     int32_t e,
-                     float* __restrict out) noexcept {
-  constexpr size_t D = Pnr2Engine::DIM;
-  const float* __restrict sPtr = h + static_cast<size_t>(s) * D;
-  const float* __restrict ePtr = h + static_cast<size_t>(e - 1) * D;
-  const float inv = 1.0f / static_cast<float>(std::max<int32_t>(1, e - s));
-  for (size_t d = 0; d < D; ++d) {
-    out[d] = sPtr[d];
-    out[D + d] = ePtr[d];
-    float sum = 0.0f;
-    for (int32_t t = s; t < e; ++t) {
-      sum += h[static_cast<size_t>(t) * D + d];
-    }
-    out[D * 2 + d] = sum * inv;
-  }
-}
-
 inline void computePairFeatures(int32_t attrLine,
                                 int32_t attrTokStart,
                                 int32_t attrTabCol,
@@ -959,8 +929,8 @@ inline void computePairFeatures(int32_t attrLine,
                                 int32_t nameOrdinal,
                                 bool hasBlankBetween,
                                 float* __restrict out) noexcept {
-  const int32_t dLine = attrLine - nameLine;
-  const int32_t dTok = attrTokStart - nameTokStart;
+  const int64_t dLine = static_cast<int64_t>(attrLine) - static_cast<int64_t>(nameLine);
+  const int64_t dTok = static_cast<int64_t>(attrTokStart) - static_cast<int64_t>(nameTokStart);
   out[0] = (dLine == 0) ? 1.0f : 0.0f;
   out[1] = std::max(-1.0f, std::min(1.0f, static_cast<float>(dLine) / 8.0f));
   out[2] = std::max(-1.0f, std::min(1.0f, static_cast<float>(dTok) / 16.0f));
@@ -1068,8 +1038,8 @@ std::string Pnr2Engine::makeErrorJson(const std::string& message) {
   return out;
 }
 
-void Pnr2Engine::Workspace::ensureSeqCapacity(size_t seqLen) {
-  const size_t dimSize = seqLen * DIM;
+void Pnr2Engine::Workspace::ensureSeqCapacity(size_t seqLen, const ModelConfig& cfg) {
+  const size_t dimSize = seqLen * cfg.dim;
   const size_t bioSize = seqLen * NUM_BIO_LABELS;
   if (x.size() < dimSize) x.resize(dimSize);
   if (normed.size() < dimSize) normed.resize(dimSize);
@@ -1081,6 +1051,17 @@ void Pnr2Engine::Workspace::ensureSeqCapacity(size_t seqLen) {
   if (alpha.size() < bioSize) alpha.resize(bioSize);
   if (beta.size() < bioSize) beta.resize(bioSize);
   if (blankPrefix.size() < seqLen + 1) blankPrefix.resize(seqLen + 1);
+  if (c3Out.size() < MAX_CHARS_PER_TOKEN * cfg.charHidden) c3Out.resize(MAX_CHARS_PER_TOKEN * cfg.charHidden);
+  if (c5Out.size() < MAX_CHARS_PER_TOKEN * cfg.charHidden) c5Out.resize(MAX_CHARS_PER_TOKEN * cfg.charHidden);
+  if (pooled.size() < cfg.charHidden * 4) pooled.resize(cfg.charHidden * 4);
+  if (inCat.size() < cfg.tokCharOut + TOKEN_META_DIM) inCat.resize(cfg.tokCharOut + TOKEN_META_DIM);
+  if (xPre.size() < cfg.dim) xPre.resize(cfg.dim);
+  if (pw1Out.size() < cfg.blockHidden) pw1Out.resize(cfg.blockHidden);
+  if (pw2Out.size() < cfg.dim) pw2Out.resize(cfg.dim);
+  if (pooledTmp.size() < cfg.dim) pooledTmp.resize(cfg.dim);
+  if (repBuf.size() < cfg.dim * 3) repBuf.resize(cfg.dim * 3);
+  if (aProj.size() < cfg.linkDim) aProj.resize(cfg.linkDim);
+  if (aU.size() < cfg.linkDim) aU.resize(cfg.linkDim);
 }
 
 bool Pnr2Engine::loadModel(const uint8_t* data, size_t size) {
@@ -1211,8 +1192,38 @@ bool Pnr2Engine::loadModel(const uint8_t* data, size_t size) {
     unpacked.emplace(nameV->strVal, std::move(tensorData));
   }
 
-  // Bind and strictly validate every required tensor and its exact expected size
+  // Bind optional dynamic model config from manifest JSON (defaults to v1 constants!)
   ModelWeights next;
+  ModelConfig& cfg = next.cfg;
+  if (const JsonValue* cfgV = metaRoot.find("config"); cfgV && cfgV->type == JsonValue::Type::Object) {
+    auto readPos = [&](const char* k, size_t& dst) {
+      const JsonValue* v = cfgV->find(k);
+      if (v && v->type == JsonValue::Type::Number && v->isInt && v->intVal > 0) {
+        dst = static_cast<size_t>(v->intVal);
+      }
+    };
+    readPos("dim", cfg.dim);
+    readPos("blockHidden", cfg.blockHidden);
+    readPos("linkDim", cfg.linkDim);
+    readPos("charHidden", cfg.charHidden);
+    readPos("tokCharOut", cfg.tokCharOut);
+    if (const JsonValue* dilsV = cfgV->find("dilations"); dilsV && dilsV->type == JsonValue::Type::Array && !dilsV->arrVal.empty()) {
+      cfg.dilations.clear();
+      for (const auto& dv : dilsV->arrVal) {
+        if (dv.type != JsonValue::Type::Number || !dv.isInt || dv.intVal <= 0 || dv.intVal > 64) return false;
+        cfg.dilations.push_back(static_cast<int>(dv.intVal));
+      }
+      cfg.numBlocks = cfg.dilations.size();
+    }
+    if (const JsonValue* h4V = cfgV->find("hasDocTypeHead"); h4V && h4V->type == JsonValue::Type::Bool) {
+      cfg.hasDocTypeHead = h4V->boolVal;
+    }
+  }
+  if (cfg.dim > 512 || cfg.blockHidden > 1024 || cfg.numBlocks == 0 || cfg.numBlocks > 16 ||
+      cfg.charHidden > 128 || cfg.tokCharOut > 512 || cfg.linkDim > 256) {
+    return false;
+  }
+
   auto take = [&unpacked](const std::string& name, size_t expectedLen,
                           std::vector<float>& dst) -> bool {
     auto it = unpacked.find(name);
@@ -1228,52 +1239,57 @@ bool Pnr2Engine::loadModel(const uint8_t* data, size_t size) {
   if (!take("char_enc.emb_script.weight", 3 * 2, next.embScript)) return false;
   std::vector<float> c3Raw;
   std::vector<float> c5Raw;
-  if (!take("char_enc.conv3.weight", CHAR_H * CHAR_DIM * 3, c3Raw)) return false;
-  if (!take("char_enc.conv3.bias", CHAR_H, next.c3B)) return false;
-  if (!take("char_enc.conv5.weight", CHAR_H * CHAR_DIM * 5, c5Raw)) return false;
-  if (!take("char_enc.conv5.bias", CHAR_H, next.c5B)) return false;
-  next.c3W = transposeConv1dWeight(c3Raw, CHAR_H, CHAR_DIM, 3);
-  next.c5W = transposeConv1dWeight(c5Raw, CHAR_H, CHAR_DIM, 5);
-  if (!take("char_enc.proj.weight", TOK_CHAR_OUT * (CHAR_H * 4), next.cProjW)) return false;
-  if (!take("char_enc.proj.bias", TOK_CHAR_OUT, next.cProjB)) return false;
-  if (!take("in_proj.weight", DIM * (TOK_CHAR_OUT + TOKEN_META_DIM), next.inProjW)) return false;
-  if (!take("in_proj.bias", DIM, next.inProjB)) return false;
-  if (!take("in_norm.weight", DIM, next.inNormW)) return false;
-  if (!take("in_norm.bias", DIM, next.inNormB)) return false;
+  if (!take("char_enc.conv3.weight", cfg.charHidden * CHAR_DIM * 3, c3Raw)) return false;
+  if (!take("char_enc.conv3.bias", cfg.charHidden, next.c3B)) return false;
+  if (!take("char_enc.conv5.weight", cfg.charHidden * CHAR_DIM * 5, c5Raw)) return false;
+  if (!take("char_enc.conv5.bias", cfg.charHidden, next.c5B)) return false;
+  next.c3W = transposeConv1dWeight(c3Raw, cfg.charHidden, CHAR_DIM, 3);
+  next.c5W = transposeConv1dWeight(c5Raw, cfg.charHidden, CHAR_DIM, 5);
+  if (!take("char_enc.proj.weight", cfg.tokCharOut * (cfg.charHidden * 4), next.cProjW)) return false;
+  if (!take("char_enc.proj.bias", cfg.tokCharOut, next.cProjB)) return false;
+  if (!take("in_proj.weight", cfg.dim * (cfg.tokCharOut + TOKEN_META_DIM), next.inProjW)) return false;
+  if (!take("in_proj.bias", cfg.dim, next.inProjB)) return false;
+  if (!take("in_norm.weight", cfg.dim, next.inNormW)) return false;
+  if (!take("in_norm.bias", cfg.dim, next.inNormB)) return false;
 
-  for (size_t idx = 0; idx < NUM_BLOCKS; ++idx) {
+  next.blocks.resize(cfg.numBlocks);
+  for (size_t idx = 0; idx < cfg.numBlocks; ++idx) {
     const std::string pfx = "blocks." + std::to_string(idx) + ".";
     auto& blk = next.blocks[idx];
-    blk.dilation = BLOCK_DILATIONS[idx];
-    if (!take(pfx + "norm.weight", DIM, blk.normW)) return false;
-    if (!take(pfx + "norm.bias", DIM, blk.normB)) return false;
+    blk.dilation = cfg.dilations[idx];
+    if (!take(pfx + "norm.weight", cfg.dim, blk.normW)) return false;
+    if (!take(pfx + "norm.bias", cfg.dim, blk.normB)) return false;
     std::vector<float> dwRaw;
-    if (!take(pfx + "dw.weight", DIM * 5, dwRaw)) return false;
-    blk.dwW = transposeDepthwiseWeight(dwRaw, DIM, 5);
-    if (!take(pfx + "dw.bias", DIM, blk.dwB)) return false;
-    if (!take(pfx + "pw1.weight", BLOCK_H * DIM, blk.pw1W)) return false;
-    if (!take(pfx + "pw1.bias", BLOCK_H, blk.pw1B)) return false;
-    if (!take(pfx + "pw2.weight", DIM * BLOCK_H, blk.pw2W)) return false;
-    if (!take(pfx + "pw2.bias", DIM, blk.pw2B)) return false;
+    if (!take(pfx + "dw.weight", cfg.dim * 5, dwRaw)) return false;
+    blk.dwW = transposeDepthwiseWeight(dwRaw, cfg.dim, 5);
+    if (!take(pfx + "dw.bias", cfg.dim, blk.dwB)) return false;
+    if (!take(pfx + "pw1.weight", cfg.blockHidden * cfg.dim, blk.pw1W)) return false;
+    if (!take(pfx + "pw1.bias", cfg.blockHidden, blk.pw1B)) return false;
+    if (!take(pfx + "pw2.weight", cfg.dim * cfg.blockHidden, blk.pw2W)) return false;
+    if (!take(pfx + "pw2.bias", cfg.dim, blk.pw2B)) return false;
   }
 
-  if (!take("out_norm.weight", DIM, next.outNormW)) return false;
-  if (!take("out_norm.bias", DIM, next.outNormB)) return false;
-  if (!take("bio_head.weight", NUM_BIO_LABELS * DIM, next.bioW)) return false;
+  if (!take("out_norm.weight", cfg.dim, next.outNormW)) return false;
+  if (!take("out_norm.bias", cfg.dim, next.outNormB)) return false;
+  if (!take("bio_head.weight", NUM_BIO_LABELS * cfg.dim, next.bioW)) return false;
   if (!take("bio_head.bias", NUM_BIO_LABELS, next.bioB)) return false;
   if (!take("crf.transitions", NUM_BIO_LABELS * NUM_BIO_LABELS, next.crfTrans)) return false;
   if (!take("crf.start_transitions", NUM_BIO_LABELS, next.crfStart)) return false;
   if (!take("crf.end_transitions", NUM_BIO_LABELS, next.crfEnd)) return false;
-  if (!take("title_gender_head.weight", 3 * DIM, next.tGenW)) return false;
+  if (!take("title_gender_head.weight", 3 * cfg.dim, next.tGenW)) return false;
   if (!take("title_gender_head.bias", 3, next.tGenB)) return false;
-  if (!take("title_type_head.weight", 4 * DIM, next.tTypeW)) return false;
+  if (!take("title_type_head.weight", 4 * cfg.dim, next.tTypeW)) return false;
   if (!take("title_type_head.bias", 4, next.tTypeB)) return false;
-  if (!take("attr_mlp.weight", LINK_D * (DIM * 3), next.attrMlpW)) return false;
-  if (!take("attr_mlp.bias", LINK_D, next.attrMlpB)) return false;
-  if (!take("name_mlp.weight", LINK_D * (DIM * 3), next.nameMlpW)) return false;
-  if (!take("name_mlp.bias", LINK_D, next.nameMlpB)) return false;
-  if (!take("biaffine_U", LINK_D * LINK_D, next.biaffineU)) return false;
-  if (!take("none_vec", LINK_D, next.noneVec)) return false;
+  if (cfg.hasDocTypeHead) {
+    if (!take("doc_type_head.weight", 3 * cfg.dim, next.dTypeW)) return false;
+    if (!take("doc_type_head.bias", 3, next.dTypeB)) return false;
+  }
+  if (!take("attr_mlp.weight", cfg.linkDim * (cfg.dim * 3), next.attrMlpW)) return false;
+  if (!take("attr_mlp.bias", cfg.linkDim, next.attrMlpB)) return false;
+  if (!take("name_mlp.weight", cfg.linkDim * (cfg.dim * 3), next.nameMlpW)) return false;
+  if (!take("name_mlp.bias", cfg.linkDim, next.nameMlpB)) return false;
+  if (!take("biaffine_U", cfg.linkDim * cfg.linkDim, next.biaffineU)) return false;
+  if (!take("none_vec", cfg.linkDim, next.noneVec)) return false;
   if (!take("pair_w.weight", PAIR_FEAT_DIM, next.pairW)) return false;
 
   next.rawBytes = size;
@@ -1345,14 +1361,14 @@ bool Pnr2Engine::parseTokensJson(const std::string& inputJson,
       return false;
     }
     if (lineIdxV != nullptr) {
-      if (lineIdxV->type != JsonValue::Type::Number) {
+      if (lineIdxV->type != JsonValue::Type::Number || !lineIdxV->isInt) {
         errorOut = "Token invalid 'lineIdx' at index " + std::to_string(idx);
         return false;
       }
       tok.lineIdx = static_cast<int32_t>(lineIdxV->intVal);
     }
     if (tabColIdxV != nullptr) {
-      if (tabColIdxV->type != JsonValue::Type::Number) {
+      if (tabColIdxV->type != JsonValue::Type::Number || !tabColIdxV->isInt) {
         errorOut = "Token invalid 'tabColIdx' at index " + std::to_string(idx);
         return false;
       }
@@ -1372,10 +1388,10 @@ bool Pnr2Engine::parseTokensJson(const std::string& inputJson,
       }
       tok.spaceAfter = spaceAfterV->boolVal;
     }
-    if (startV != nullptr && startV->type == JsonValue::Type::Number) {
+    if (startV != nullptr && startV->type == JsonValue::Type::Number && startV->isInt) {
       tok.start = static_cast<int32_t>(startV->intVal);
     }
-    if (endV != nullptr && endV->type == JsonValue::Type::Number) {
+    if (endV != nullptr && endV->type == JsonValue::Type::Number && endV->isInt) {
       tok.end = static_cast<int32_t>(endV->intVal);
     }
 
@@ -1404,6 +1420,7 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
   out.marginals.clear();
   out.spans.clear();
   out.titleAttrs.clear();
+  out.docAttrs.clear();
   out.links.clear();
 
   if (T == 0) {
@@ -1413,20 +1430,20 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
     return true;
   }
 
-  scratch_.ensureSeqCapacity(T);
+  const ModelConfig& cfg = weights_.cfg;
+  scratch_.ensureSeqCapacity(T, cfg);
 
-  // Stack-allocated small per-token buffers (zero heap allocations inside inference loop)
   uint8_t baseBuf[MAX_CHARS_PER_TOKEN];
   uint8_t caseBuf[MAX_CHARS_PER_TOKEN];
   uint8_t modBuf[MAX_CHARS_PER_TOKEN];
   uint8_t toneBuf[MAX_CHARS_PER_TOKEN];
   uint8_t scriptBuf[MAX_CHARS_PER_TOKEN];
   float charBuf[MAX_CHARS_PER_TOKEN * CHAR_DIM];
-  float c3Out[MAX_CHARS_PER_TOKEN * CHAR_H];
-  float c5Out[MAX_CHARS_PER_TOKEN * CHAR_H];
-  float pooled[CHAR_H * 4];
-  float inCat[TOK_CHAR_OUT + TOKEN_META_DIM];
-  float xPre[DIM];
+  float* c3Out = scratch_.c3Out.data();
+  float* c5Out = scratch_.c5Out.data();
+  float* pooled = scratch_.pooled.data();
+  float* inCat = scratch_.inCat.data();
+  float* xPre = scratch_.xPre.data();
 
   const auto& tables = getCharTables();
 
@@ -1489,36 +1506,36 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
       dst[25] = weights_.embScript[scOff + 1];
     }
 
-    conv1dGeluTransposed<CHAR_DIM, CHAR_H, 3>(charBuf, MAX_CHARS_PER_TOKEN, weights_.c3W.data(),
-                                              weights_.c3B.data(), c3Out, L);
-    conv1dGeluTransposed<CHAR_DIM, CHAR_H, 5>(charBuf, MAX_CHARS_PER_TOKEN, weights_.c5W.data(),
-                                              weights_.c5B.data(), c5Out, L);
+    conv1dGeluDyn(charBuf, MAX_CHARS_PER_TOKEN, CHAR_DIM, cfg.charHidden, 3,
+                  weights_.c3W.data(), weights_.c3B.data(), c3Out, L);
+    conv1dGeluDyn(charBuf, MAX_CHARS_PER_TOKEN, CHAR_DIM, cfg.charHidden, 5,
+                  weights_.c5W.data(), weights_.c5B.data(), c5Out, L);
 
     const float invL = 1.0f / static_cast<float>(L);
-    for (size_t c = 0; c < CHAR_H; ++c) {
+    for (size_t c = 0; c < cfg.charHidden; ++c) {
       float mx3 = -std::numeric_limits<float>::infinity();
       float s3 = 0.0f;
       float mx5 = -std::numeric_limits<float>::infinity();
       float s5 = 0.0f;
       for (size_t i = 0; i < L; ++i) {
-        const float v3 = c3Out[i * CHAR_H + c];
-        const float v5 = c5Out[i * CHAR_H + c];
+        const float v3 = c3Out[i * cfg.charHidden + c];
+        const float v5 = c5Out[i * cfg.charHidden + c];
         if (v3 > mx3) mx3 = v3;
         if (v5 > mx5) mx5 = v5;
         s3 += v3;
         s5 += v5;
       }
       pooled[c] = mx3;
-      pooled[CHAR_H + c] = s3 * invL;
-      pooled[CHAR_H * 2 + c] = mx5;
-      pooled[CHAR_H * 3 + c] = s5 * invL;
+      pooled[cfg.charHidden + c] = s3 * invL;
+      pooled[cfg.charHidden * 2 + c] = mx5;
+      pooled[cfg.charHidden * 3 + c] = s5 * invL;
     }
 
-    linearRowFixed<CHAR_H * 4, TOK_CHAR_OUT>(pooled, weights_.cProjW.data(),
-                                             weights_.cProjB.data(), inCat);
+    linearRowDyn(pooled, weights_.cProjW.data(), weights_.cProjB.data(),
+                 cfg.charHidden * 4, cfg.tokCharOut, inCat);
 
     // 16-dim Token Meta encoder
-    float* metaOut = inCat + TOK_CHAR_OUT;
+    float* metaOut = inCat + cfg.tokCharOut;
     std::memset(metaOut, 0, TOKEN_META_DIM * sizeof(float));
     metaOut[static_cast<size_t>(tok.kind)] = 1.0f;
     metaOut[7 + static_cast<size_t>(tok.casing)] = 1.0f;
@@ -1534,43 +1551,43 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
     metaOut[14] = tok.spaceBefore ? 1.0f : 0.0f;
     metaOut[15] = tok.spaceAfter ? 1.0f : 0.0f;
 
-    linearRowFixed<TOK_CHAR_OUT + TOKEN_META_DIM, DIM>(inCat, weights_.inProjW.data(),
-                                                       weights_.inProjB.data(), xPre);
-    layerNormRow(xPre, weights_.inNormW.data(), weights_.inNormB.data(), DIM,
-                 scratch_.x.data() + t * DIM);
+    linearRowDyn(inCat, weights_.inProjW.data(), weights_.inProjB.data(),
+                 cfg.tokCharOut + TOKEN_META_DIM, cfg.dim, xPre);
+    layerNormRow(xPre, weights_.inNormW.data(), weights_.inNormB.data(), cfg.dim,
+                 scratch_.x.data() + t * cfg.dim);
   }
 
-  // 2. 6 Pre-Norm Depthwise-Separable Dilated CNN blocks
-  float pw1Out[BLOCK_H];
-  float pw2Out[DIM];
-  for (size_t bi = 0; bi < NUM_BLOCKS; ++bi) {
+  // 2. Pre-Norm Depthwise-Separable Dilated CNN blocks (dynamic depth & width)
+  float* pw1Out = scratch_.pw1Out.data();
+  float* pw2Out = scratch_.pw2Out.data();
+  for (size_t bi = 0; bi < cfg.numBlocks; ++bi) {
     const auto& blk = weights_.blocks[bi];
     for (size_t t = 0; t < T; ++t) {
-      layerNormRow(scratch_.x.data() + t * DIM, blk.normW.data(), blk.normB.data(), DIM,
-                   scratch_.normed.data() + t * DIM);
+      layerNormRow(scratch_.x.data() + t * cfg.dim, blk.normW.data(), blk.normB.data(), cfg.dim,
+                   scratch_.normed.data() + t * cfg.dim);
     }
-    depthwiseConv1dDilatedTransposed<DIM, 5>(scratch_.normed.data(), T, blk.dwW.data(),
-                                             blk.dwB.data(), blk.dilation, scratch_.dwOut.data());
+    depthwiseConv1dDilatedDyn(scratch_.normed.data(), T, cfg.dim, 5, blk.dwW.data(),
+                              blk.dwB.data(), blk.dilation, scratch_.dwOut.data());
     for (size_t t = 0; t < T; ++t) {
-      linearRowFixed<DIM, BLOCK_H>(scratch_.dwOut.data() + t * DIM, blk.pw1W.data(),
-                                   blk.pw1B.data(), pw1Out);
-      for (size_t k = 0; k < BLOCK_H; ++k) pw1Out[k] = gelu(pw1Out[k]);
-      linearRowFixed<BLOCK_H, DIM>(pw1Out, blk.pw2W.data(), blk.pw2B.data(), pw2Out);
-      float* __restrict xRow = scratch_.x.data() + t * DIM;
-      for (size_t d = 0; d < DIM; ++d) xRow[d] += pw2Out[d];
+      linearRowDyn(scratch_.dwOut.data() + t * cfg.dim, blk.pw1W.data(),
+                   blk.pw1B.data(), cfg.dim, cfg.blockHidden, pw1Out);
+      for (size_t k = 0; k < cfg.blockHidden; ++k) pw1Out[k] = gelu(pw1Out[k]);
+      linearRowDyn(pw1Out, blk.pw2W.data(), blk.pw2B.data(), cfg.blockHidden, cfg.dim, pw2Out);
+      float* __restrict xRow = scratch_.x.data() + t * cfg.dim;
+      for (size_t d = 0; d < cfg.dim; ++d) xRow[d] += pw2Out[d];
     }
   }
 
   for (size_t t = 0; t < T; ++t) {
-    layerNormRow(scratch_.x.data() + t * DIM, weights_.outNormW.data(), weights_.outNormB.data(),
-                 DIM, scratch_.h.data() + t * DIM);
+    layerNormRow(scratch_.x.data() + t * cfg.dim, weights_.outNormW.data(), weights_.outNormB.data(),
+                 cfg.dim, scratch_.h.data() + t * cfg.dim);
   }
 
   // 3. Head 1: BIO emissions + BIO-masked Viterbi + Forward-Backward marginals
   constexpr size_t C = NUM_BIO_LABELS;
   for (size_t t = 0; t < T; ++t) {
-    linearRowFixed<DIM, NUM_BIO_LABELS>(scratch_.h.data() + t * DIM, weights_.bioW.data(),
-                                        weights_.bioB.data(), scratch_.emit.data() + t * C);
+    linearRowDyn(scratch_.h.data() + t * cfg.dim, weights_.bioW.data(),
+                 weights_.bioB.data(), cfg.dim, NUM_BIO_LABELS, scratch_.emit.data() + t * C);
   }
 
   constexpr float NEG = -1e4f;
@@ -1659,6 +1676,7 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
   // 5=B-TITLE, 6=I-TITLE, 7=B-DOB, 8=I-DOB, 9=B-DOC, 10=I-DOC, 11=B-DATE_OTHER, 12=I-DATE_OTHER
   scratch_.nameSpanIndices.clear();
   scratch_.titleSpanIndices.clear();
+  scratch_.docSpanIndices.clear();
   scratch_.attrSpanIndices.clear();
 
   for (size_t i = 0; i < T;) {
@@ -1680,7 +1698,10 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
       } else if (labelId == 2) {
         scratch_.titleSpanIndices.push_back(spanIdx);
         scratch_.attrSpanIndices.push_back(spanIdx);
-      } else if (labelId == 3 || labelId == 4) {
+      } else if (labelId == 3) {
+        scratch_.attrSpanIndices.push_back(spanIdx);
+      } else if (labelId == 4) {
+        scratch_.docSpanIndices.push_back(spanIdx);
         scratch_.attrSpanIndices.push_back(spanIdx);
       }
       i = j;
@@ -1690,23 +1711,23 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
   }
 
   // 4. Head 2: TITLE attributes
-  float pooledTit[DIM];
+  float* pooledTit = scratch_.pooledTmp.data();
   float gLogits[3];
   float tLogits[4];
   out.titleAttrs.reserve(scratch_.titleSpanIndices.size());
   for (const size_t spanIdx : scratch_.titleSpanIndices) {
     const auto& ts = out.spans[spanIdx];
     const float inv = 1.0f / static_cast<float>(std::max<int32_t>(1, ts.tEnd - ts.tStart));
-    for (size_t d = 0; d < DIM; ++d) {
+    for (size_t d = 0; d < cfg.dim; ++d) {
       float sum = 0.0f;
       for (int32_t t = ts.tStart; t < ts.tEnd; ++t) {
-        sum += scratch_.h[static_cast<size_t>(t) * DIM + d];
+        sum += scratch_.h[static_cast<size_t>(t) * cfg.dim + d];
       }
       pooledTit[d] = sum * inv;
     }
-    linearRowFixed<DIM, 3>(pooledTit, weights_.tGenW.data(), weights_.tGenB.data(), gLogits);
+    linearRowDyn(pooledTit, weights_.tGenW.data(), weights_.tGenB.data(), cfg.dim, 3, gLogits);
     softmaxInplace(gLogits, 3);
-    linearRowFixed<DIM, 4>(pooledTit, weights_.tTypeW.data(), weights_.tTypeB.data(), tLogits);
+    linearRowDyn(pooledTit, weights_.tTypeW.data(), weights_.tTypeB.data(), cfg.dim, 4, tLogits);
     softmaxInplace(tLogits, 4);
 
     uint8_t gBest = 0;
@@ -1720,24 +1741,47 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
     out.titleAttrs.push_back(TitleAttrPrediction{gBest, gLogits[gBest], tBest, tLogits[tBest]});
   }
 
-  // 5. Head 3: Biaffine 32d + 10d pair geometry
+  // 4b. Optional Head 4: DOC type (`0=UNKNOWN, 1=CCCD, 2=PASSPORT`)
+  if (cfg.hasDocTypeHead) {
+    float dLogits[3];
+    out.docAttrs.reserve(scratch_.docSpanIndices.size());
+    for (const size_t spanIdx : scratch_.docSpanIndices) {
+      const auto& ds = out.spans[spanIdx];
+      const float inv = 1.0f / static_cast<float>(std::max<int32_t>(1, ds.tEnd - ds.tStart));
+      for (size_t d = 0; d < cfg.dim; ++d) {
+        float sum = 0.0f;
+        for (int32_t t = ds.tStart; t < ds.tEnd; ++t) {
+          sum += scratch_.h[static_cast<size_t>(t) * cfg.dim + d];
+        }
+        pooledTit[d] = sum * inv;
+      }
+      linearRowDyn(pooledTit, weights_.dTypeW.data(), weights_.dTypeB.data(), cfg.dim, 3, dLogits);
+      softmaxInplace(dLogits, 3);
+      uint8_t dBest = 0;
+      for (uint8_t k = 1; k < 3; ++k) {
+        if (dLogits[k] > dLogits[dBest]) dBest = k;
+      }
+      out.docAttrs.push_back(DocAttrPrediction{dBest, dLogits[dBest]});
+    }
+  }
+
+  // 5. Head 3: Biaffine linkDim + 10d pair geometry
   const size_t N = scratch_.nameSpanIndices.size();
-  float repBuf[DIM * 3];
-  if (scratch_.nameProj.size() < (N + 1) * LINK_D) {
-    scratch_.nameProj.resize((N + 1) * LINK_D);
+  float* repBuf = scratch_.repBuf.data();
+  if (scratch_.nameProj.size() < (N + 1) * cfg.linkDim) {
+    scratch_.nameProj.resize((N + 1) * cfg.linkDim);
   }
   for (size_t ni = 0; ni < N; ++ni) {
     const auto& ns = out.spans[scratch_.nameSpanIndices[ni]];
-    spanRepr(scratch_.h.data(), ns.tStart, ns.tEnd, repBuf);
-    float* dst = scratch_.nameProj.data() + ni * LINK_D;
-    linearRowFixed<DIM * 3, LINK_D>(repBuf, weights_.nameMlpW.data(), weights_.nameMlpB.data(),
-                                    dst);
-    for (size_t d = 0; d < LINK_D; ++d) dst[d] = gelu(dst[d]);
+    spanReprDyn(scratch_.h.data(), cfg.dim, ns.tStart, ns.tEnd, repBuf);
+    float* dst = scratch_.nameProj.data() + ni * cfg.linkDim;
+    linearRowDyn(repBuf, weights_.nameMlpW.data(), weights_.nameMlpB.data(),
+                 cfg.dim * 3, cfg.linkDim, dst);
+    for (size_t d = 0; d < cfg.linkDim; ++d) dst[d] = gelu(dst[d]);
   }
-  std::memcpy(scratch_.nameProj.data() + N * LINK_D, weights_.noneVec.data(),
-              LINK_D * sizeof(float));
+  std::memcpy(scratch_.nameProj.data() + N * cfg.linkDim, weights_.noneVec.data(),
+              cfg.linkDim * sizeof(float));
 
-  // O(1) blank-line prefix sum
   scratch_.blankPrefix[0] = 0;
   for (size_t k = 0; k < T; ++k) {
     scratch_.blankPrefix[k + 1] =
@@ -1750,8 +1794,8 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
            scratch_.blankPrefix[static_cast<size_t>(lo)];
   };
 
-  float aProj[LINK_D];
-  float aU[LINK_D];
+  float* aProj = scratch_.aProj.data();
+  float* aU = scratch_.aU.data();
   float pf[PAIR_FEAT_DIM];
   int32_t ordCount[3] = {0, 0, 0};
 
@@ -1761,15 +1805,15 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
     const uint8_t ak = (as.labelId == 2) ? 0 : (as.labelId == 3 ? 1 : 2);
     const int32_t aOrd = ordCount[ak]++;
 
-    spanRepr(scratch_.h.data(), as.tStart, as.tEnd, repBuf);
-    linearRowFixed<DIM * 3, LINK_D>(repBuf, weights_.attrMlpW.data(), weights_.attrMlpB.data(),
-                                    aProj);
-    for (size_t d = 0; d < LINK_D; ++d) aProj[d] = gelu(aProj[d]);
+    spanReprDyn(scratch_.h.data(), cfg.dim, as.tStart, as.tEnd, repBuf);
+    linearRowDyn(repBuf, weights_.attrMlpW.data(), weights_.attrMlpB.data(),
+                 cfg.dim * 3, cfg.linkDim, aProj);
+    for (size_t d = 0; d < cfg.linkDim; ++d) aProj[d] = gelu(aProj[d]);
 
-    for (size_t j = 0; j < LINK_D; ++j) {
+    for (size_t j = 0; j < cfg.linkDim; ++j) {
       float sum = 0.0f;
-      for (size_t i = 0; i < LINK_D; ++i) {
-        sum += aProj[i] * weights_.biaffineU[i * LINK_D + j];
+      for (size_t i = 0; i < cfg.linkDim; ++i) {
+        sum += aProj[i] * weights_.biaffineU[i * cfg.linkDim + j];
       }
       aU[j] = sum;
     }
@@ -1781,8 +1825,8 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
 
     for (size_t ni = 0; ni <= N; ++ni) {
       float sc = 0.0f;
-      const float* nPtr = scratch_.nameProj.data() + ni * LINK_D;
-      for (size_t j = 0; j < LINK_D; ++j) sc += aU[j] * nPtr[j];
+      const float* nPtr = scratch_.nameProj.data() + ni * cfg.linkDim;
+      for (size_t j = 0; j < cfg.linkDim; ++j) sc += aU[j] * nPtr[j];
       if (ni < N) {
         const auto& ns = out.spans[scratch_.nameSpanIndices[ni]];
         const auto& at = tokens[static_cast<size_t>(as.tStart)];
@@ -1854,6 +1898,17 @@ std::string Pnr2Engine::serializePredictionJson(const Prediction& pred) {
     appendJsonInt(out, ta.type);
     out.append(",\"typeConf\":");
     appendJsonFloat(out, ta.typeConf);
+    out.push_back('}');
+  }
+
+  out.append("],\"docAttrs\":[");
+  for (size_t i = 0; i < pred.docAttrs.size(); ++i) {
+    if (i > 0) out.push_back(',');
+    const auto& da = pred.docAttrs[i];
+    out.append("{\"docType\":");
+    appendJsonInt(out, da.docType);
+    out.append(",\"docTypeConf\":");
+    appendJsonFloat(out, da.docTypeConf);
     out.push_back('}');
   }
 

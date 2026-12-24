@@ -68,108 +68,92 @@ export function AiInfoTab() {
     <View style={styles.container}>
       <View style={styles.heroCard}>
         <Text style={styles.heroTitle}>
-          Track B Iter 5 — HierSepCNN_CRF (132.7 KB INT8)
+          Track A v2 — End-to-End Nitro C++20 (516.8 KB INT8)
         </Text>
         <Text style={styles.heroSub}>
-          Đo trên 6 bộ (980 tin / 1,762 khách, 0% trùng câu với cả 4 bộ thực tế
-          & mù Opus/Neon). Tổng khách ảo giảm 71% (412 → 118), riêng paste nhiều
-          tin Zalo đạt Ph = 0 (Count 98.3%).
+          0 JS heuristic, 0 regex cue-word, 0 tryParseGds: toàn bộ Tokenizer →
+          Chunker (≤512) → HierSepCNN_CRF 4-head → xác thực lịch/CCCD/tuổi chạy
+          100% trong C++20 Nitro qua 1 hàm parse(text, flightDate, today).
         </Text>
         <Text style={styles.heroNote}>
-          Parity PyTorch INT8 ↔ Pure-TS: 100.000% trên cả 3 heads (BIO
-          2,753/2,753 · Title 114/114 · Link 282/282). Hall = 0 · Swaps = 0 trên
-          cả 1,762 khách.
+          Parity PyTorch INT8 ↔ C++20: 100.000% cả 4 heads (BIO 1,832/1,832 ·
+          Title 54/54 · Link 177/177 · DocType 53/53). Overhead JSI chỉ ~0.14
+          ms.
         </Text>
       </View>
 
       <BarMetric
-        label="test_neon · PEM (100 tin Zalo)"
-        hint="Ph: 16 → 2 (-88%), Count: 87% → 95%, DEM: 96.0%, FAR: 5.06% → 2.82%."
-        hybrid={71.2}
-        neural={73.3}
+        label="test_neon · ValPEM (100 tin Zalo)"
+        hint="0 heuristic: PEM 73.8% (v1: 68.1%), ValPEM 84.8% (v1: 77.0%, Hybrid: 80.6%), p50 = 2.72 ms (-O3)."
+        hybrid={80.6}
+        neural={84.8}
+      />
+      <BarMetric
+        label="sealed_v1 · ValPEM (300 tin)"
+        hint="0 heuristic: PEM 56.3% (v1: 49.6%), ValPEM 86.9% (v1: 77.3%), Count 95.0%, p50 = 0.93 ms (-O3)."
+        hybrid={91.2}
+        neural={86.9}
+      />
+      <BarMetric
+        label="sealed_v2 · PEM (300 tin)"
+        hint="0 heuristic: PEM 67.3% (+5.8 pp vs Hybrid, +12.6 pp vs v1), ValPEM 85.8%, p50 = 1.24 ms (-O3)."
+        hybrid={61.6}
+        neural={67.3}
       />
       <BarMetric
         label="multi_msg_paste · PEM (120 mẫu đa tin)"
-        hint="0 khách ảo (Ph = 0 vs 60), Count 98.3% vs 79.2%, FAR giảm 4× (9.8% → 2.4%)."
+        hint="0 heuristic: PEM 75.9% (+18.8 pp vs v1), ValPEM 83.5%, p50 = 6.41 ms (-O3)."
         hybrid={51.8}
-        neural={72.6}
+        neural={75.9}
       />
       <BarMetric
-        label="neon_hard_cases · PEM (80 case mù khó)"
-        hint="Thắng +18.9 pp có ý nghĩa thống kê (CI [+6.2, +31.8]), Ph: 133 → 24 (-82%)."
-        hybrid={48.6}
-        neural={67.4}
-      />
-      <BarMetric
-        label="opus_hard_cases · PEM (80 case bẫy khó)"
-        hint="Rule v0.5 dính 1 lỗi tráo khách; Neural 0 tráo, Ph: 153 → 73 (-52%), DEM: 75.7%."
-        hybrid={41.2}
-        neural={46.5}
-      />
-      <BarMetric
-        label="FAR trên neon_hard_cases (càng thấp càng an toàn)"
-        hint="Dual-Track Guard (Rule v0.5 × Neural AI) kéo FAR từ 23.8% → 4.1% (test_neon: 0.45%!)."
-        hybrid={23.8}
-        neural={8.7}
-        guard={4.1}
-        lowerIsBetter
+        label="neon_hard_cases · ValPEM (80 case mù khó)"
+        hint="0 heuristic: PEM 56.6%, ValPEM 73.7% (v1: 74.3%, Hybrid: 70.3%)."
+        hybrid={70.3}
+        neural={73.7}
       />
 
       <View style={styles.infoCard}>
         <Text style={styles.infoTitle}>Kiến trúc & Hiệu năng</Text>
         <Text style={styles.infoText}>
-          • <Text style={styles.bold}>107,423 tham số · 132.7 KB INT8 </Text>
+          • <Text style={styles.bold}>472,946 tham số · 516.8 KB INT8 </Text>
           <Text style={styles.mono}>(PNR2)</Text>
-          <Text style={styles.bold}>:</Text> Factored CharCNN (giữ nguyên dấu
-          tiếng Việt <Text style={styles.mono}>Hân ≠ hạn</Text> + fix emoji
-          code-point) → 6 block Depthwise-Separable Dilated CNN → BIO-CRF +
-          TitleAttr + Biaffine 32d.
+          <Text style={styles.bold}>:</Text> Factored CharCNN (32ch → 64d) → 8
+          block DW-Sep Dilated CNN (<Text style={styles.mono}>dim=128</Text>,{' '}
+          <Text style={styles.mono}>dil=[1,2,4,8,1,2,4,8]</Text>, receptive
+          field 121 token) → BIO-CRF + TitleAttr + Biaffine 48d + Head 4{' '}
+          <Text style={styles.mono}>docType</Text> (CCCD/PASSPORT).
         </Text>
         <Text style={styles.infoText}>
           • <Text style={styles.bold}>Độ trễ Native C++20 (-O3 arm64):</Text>{' '}
-          <Text style={styles.mono}>p50 = 0.598 ms</Text> compute /{' '}
-          <Text style={styles.mono}>0.628 ms</Text> full{' '}
-          <Text style={styles.mono}>inferJson</Text> (
-          <Text style={styles.mono}>p95 = 1.142 ms</Text>), nhanh hơn{' '}
-          <Text style={styles.bold}>13.2–13.9×</Text> Node V8 JIT (60 rows × 20
-          passes). Bản Debug <Text style={styles.mono}>-O0</Text> trên iOS
-          Simulator chạy khoảng <Text style={styles.mono}>7–23 ms</Text> kernel.
+          <Text style={styles.mono}>p50 = 0.93 ms</Text> (sealed_v1),{' '}
+          <Text style={styles.mono}>1.24 ms</Text> (sealed_v2),{' '}
+          <Text style={styles.mono}>2.72 ms</Text> (test_neon). Bản Debug{' '}
+          <Text style={styles.mono}>-O0</Text> trên iOS Simulator ~21–49 ms.
         </Text>
         <Text style={styles.infoText}>
-          • <Text style={styles.bold}>Độ trễ Node JIT (test_neon):</Text>{' '}
-          <Text style={styles.mono}>p50 = 9.58 ms</Text>,{' '}
-          <Text style={styles.mono}>p95 = 17.49 ms</Text> sau khi bỏ tính thừa
-          CharCNN trên padding (~83% FLOPs CharCNN).
+          • <Text style={styles.bold}>Chỉ giữ toán xác thực trong C++20:</Text>{' '}
+          lịch dân sự, CCCD Thông tư 07/2016, tuổi{' '}
+          <Text style={styles.mono}>ADT/CHD/INF</Text> theo ngày bay, chuẩn hóa
+          tên ASCII — không có regex cue-word hay parser GDS ngoài model.
         </Text>
         <Text style={styles.infoText}>
-          • <Text style={styles.bold}>An toàn nghiệp vụ xác định:</Text> giữ
-          nguyên <Text style={styles.mono}>tryParseGds</Text> (GDS/SSR DOCS),
-          toán lịch/tuổi hàng không, kiểm tra CCCD 07/2016, giữ chữ{' '}
-          <Text style={styles.mono}>P</Text> khi có cue hộ chiếu, chặn tiền VND
-          (<Text style={styles.mono}>2500000D</Text>) và năm hết hạn tương lai (
-          <Text style={styles.mono}>15MAR30</Text>).
-        </Text>
-        <Text style={styles.infoText}>
-          • <Text style={styles.bold}>Dual-Track Guard (Iter 5):</Text> trên{' '}
-          <Text style={styles.mono}>test_neon</Text> giảm FAR{' '}
-          <Text style={styles.mono}>5.06% → 0.45%</Text>, trên{' '}
-          <Text style={styles.mono}>sealed_v1</Text> giảm{' '}
-          <Text style={styles.mono}>1.28% → 0.30%</Text>, trên{' '}
-          <Text style={styles.mono}>multi_msg_paste</Text> giảm{' '}
-          <Text style={styles.mono}>9.80% → 1.26%</Text>, trên{' '}
-          <Text style={styles.mono}>neon_hard_cases</Text> giảm{' '}
-          <Text style={styles.mono}>23.77% → 4.13%</Text>.
+          • <Text style={styles.bold}>Điểm cần cải thiện tiếp:</Text> giảm khách
+          ảo cụm thành phố/chat lạ trên tập OOD (như{' '}
+          <Text style={styles.mono}>opus_hard_cases</Text>) bằng dữ liệu tin
+          nhắn đại lý thật.
         </Text>
       </View>
 
       <View style={styles.infoCard}>
         <Text style={styles.infoTitle}>Bước tiếp theo để lên Production</Text>
         <Text style={styles.infoText}>
-          • Hiện mặc định SDK (<Text style={styles.mono}>src/hybrid.ts</Text>)
-          vẫn giữ <Text style={styles.bold}>Rule v0.5 (0 KB model)</Text>;
-          Neural AI nằm riêng tại{' '}
-          <Text style={styles.mono}>src/neural/index.ts</Text> (lazy-loaded
-          trong demo).
+          • Toàn bộ luồng Nitro nằm gọn trong{' '}
+          <Text style={styles.mono}>@datacomvn/tiny-aero-ner</Text> với 1 hàm
+          duy nhất{' '}
+          <Text style={styles.mono}>parse(text, flightDate, today)</Text>; Web
+          có thể dùng trực tiếp{' '}
+          <Text style={styles.mono}>models/hiersepcnn-v2/model.pnr2</Text>.
         </Text>
         <Text style={styles.infoText}>
           • Các số liệu trên là benchmark tổng hợp / AI-authored (0 tin nhắn đại
@@ -177,13 +161,6 @@ export function AiInfoTab() {
           <Text style={styles.bold}>200–500 tin nhắn đại lý thật</Text> đã ẩn
           danh và đo độ trễ trên Android release Hermes thật trước khi chuyển
           mặc định.
-        </Text>
-        <Text style={styles.infoText}>
-          • Thư viện <Text style={styles.mono}>@datacomvn/tiny-aero-ner</Text>{' '}
-          tập trung cho{' '}
-          <Text style={styles.bold}>React Native (Nitro C++20)</Text>; Web có
-          thể dùng trực tiếp file{' '}
-          <Text style={styles.mono}>models/hiersepcnn-v1/model.pnr2</Text>.
         </Text>
       </View>
     </View>

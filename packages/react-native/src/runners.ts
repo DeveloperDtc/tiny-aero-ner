@@ -16,8 +16,7 @@ import type {
  *
  * Architecture:
  * - **`NitroRunner`** (RN production iOS/Android) and **`PureTsRunner`**
- *   (Expo Go / Web / Node / RevoPush OTA) share the **exact same `model.pnr2`
- *   (~132.7 KB INT8) binary** (`ArrayBuffer`).
+ *   (pure-TS fallback) share the same `PNR2` INT8 binary (`v1` ~133 KB or `v2` ~517 KB).
  * - Weights are loaded once via {@link loadModel} into owning C++ memory and
  *   reused across all subsequent {@link infer} / {@link inferJson} calls.
  */
@@ -48,6 +47,10 @@ export class NitroRunner implements NerRunner {
     return this.hybridObject.isModelLoaded();
   }
 
+  public parse(rawText: string, flightDate?: string, today?: string): string {
+    return this.hybridObject.parse(rawText, flightDate, today);
+  }
+
   public inferJson(inputJson: string): string {
     return this.hybridObject.inferJson(inputJson);
   }
@@ -63,9 +66,7 @@ export class NitroRunner implements NerRunner {
  * environments where native Nitro C++ bindings are not linked.
  *
  * Architecture:
- * - Consumes the **exact same `model.pnr2` (~132.7 KB INT8) binary** as
- *   {@link NitroRunner}, ensuring zero weight duplication and bit-aligned
- *   model distribution across Datacom's mobile, web, and backend apps.
+ * - Consumes the same `PNR2` INT8 binary as {@link NitroRunner}.
  * - Accepts an optional {@link PureTsKernel} implementation (e.g. wired to
  *   `src/neural/`). Without one, it validates and caches the `PNR2` buffer and
  *   returns a structured stub response matching `NitroRunner`'s schema.

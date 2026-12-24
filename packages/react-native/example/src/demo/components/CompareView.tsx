@@ -78,12 +78,12 @@ export function CompareView({ legacy, hybrid, neural }: Props) {
       lines: summarizeV2(hybrid.res),
     },
     {
-      title: `Track B Neural AI (${neuralBackend} · ${neuralKb} KB INT8)`,
+      title: `Track A Neural AI (${neuralBackend} · ${neuralKb} KB INT8)`,
       accent: '#027A48',
       bg: '#ECFDF3',
       count: neural.res.passengers.length,
       ms: neural.ms,
-      note: `${neural.res.passengers.filter((p) => p.needsReview).length} khách cần kiểm tra · 0 từ điển, 0 if-else tên${nativeSuffix}`,
+      note: `${neural.res.passengers.filter((p) => p.needsReview).length} khách cần kiểm tra · 0 JS heuristic, 0 if-else tên${nativeSuffix}`,
       lines: summarizeV2(neural.res),
     },
   ];

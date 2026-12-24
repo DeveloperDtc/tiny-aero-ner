@@ -47,6 +47,7 @@ def evaluate_loader(model: HierPassengerNER, loader: DataLoader, device: torch.d
     tp_all = fp_all = fn_all = 0
     tp_name = fp_name = fn_name = 0
     t_gen_ok = t_type_ok = t_tot = 0
+    d_type_ok = d_tot = 0
     lk_ok = lk_tot = 0
 
     for batch in loader:
@@ -84,6 +85,13 @@ def evaluate_loader(model: HierPassengerNER, loader: DataLoader, device: torch.d
                     t_type_ok += 1
                 t_tot += 1
 
+            if model.has_doc_type_head:
+                for da in item.get("docAttrs", []):
+                    pooled = hb[da["tStart"]:da["tEnd"]].mean(dim=0)
+                    if int(model.doc_type_head(pooled).argmax().item()) == da["docType"]:
+                        d_type_ok += 1
+                    d_tot += 1
+
             n_spans = item["nameSpans"]
             if item["links"]:
                 if n_spans:
@@ -114,6 +122,7 @@ def evaluate_loader(model: HierPassengerNER, loader: DataLoader, device: torch.d
         "name_f1": f1(tp_name, fp_name, fn_name),
         "title_gender_acc": (t_gen_ok / t_tot * 100.0) if t_tot else 100.0,
         "title_type_acc": (t_type_ok / t_tot * 100.0) if t_tot else 100.0,
+        "doc_type_acc": (d_type_ok / d_tot * 100.0) if d_tot else 100.0,
         "link_acc": (lk_ok / lk_tot * 100.0) if lk_tot else 100.0,
         "name_fp": fp_name,
         "name_fn": fn_name,
@@ -127,21 +136,29 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=12)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=3e-3)
+    parser.add_argument("--dim", type=int, default=64)
+    parser.add_argument("--block-hidden", type=int, default=96)
+    parser.add_argument("--dilations", type=str, default="1,2,4,1,2,4")
+    parser.add_argument("--link-dim", type=int, default=32)
+    parser.add_argument("--char-hidden", type=int, default=24)
+    parser.add_argument("--tok-char-out", type=int, default=48)
+    parser.add_argument("--doc-type-head", action="store_true")
     parser.add_argument("--device", type=str, default="auto")
+    parser.add_argument("--tag", type=str, default="")
     args = parser.parse_args()
 
     set_seed(args.seed)
     if args.device == "auto":
-        # Note: sequential CRF DP on short seqs is sometimes faster on CPU than MPS; test empirically!
         device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     else:
         device = torch.device(args.device)
 
+    dilations = [int(x) for x in args.dilations.split(",") if x.strip()]
     data_dir = Path("data/neural")
     out_dir = Path("artifacts/neural")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"Loading datasets... (arch={args.arch}, seed={args.seed}, device={device})")
+    print(f"Loading datasets... (arch={args.arch}, dim={args.dim}, dils={dilations}, docType={args.doc_type_head}, seed={args.seed}, device={device})")
     t0 = time.time()
     train_ds = NeuralNerDataset(data_dir / "train.jsonl")
     dev_ds = NeuralNerDataset(data_dir / "dev_lno_lto.jsonl")
@@ -150,7 +167,17 @@ def main() -> None:
     train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate_ner)
     dev_loader = DataLoader(dev_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate_ner)
 
-    model = HierPassengerNER(arch=args.arch, dim=64, dropout=0.15).to(device)
+    model = HierPassengerNER(
+        arch=args.arch,
+        dim=args.dim,
+        block_hidden=args.block_hidden,
+        dilations=dilations,
+        link_dim=args.link_dim,
+        char_hidden=args.char_hidden,
+        tok_char_out=args.tok_char_out,
+        has_doc_type_head=args.doc_type_head,
+        dropout=0.15,
+    ).to(device)
     n_params = sum(p.numel() for p in model.parameters())
     print(f"Model params: {n_params:,}")
 
@@ -166,7 +193,8 @@ def main() -> None:
 
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda)
     best_score = -1.0
-    best_path = out_dir / f"{args.arch}_seed{args.seed}.pt"
+    stem = f"{args.arch}{('_' + args.tag) if args.tag else ''}_seed{args.seed}"
+    best_path = out_dir / f"{stem}.pt"
 
     for ep in range(1, args.epochs + 1):
         model.train()
@@ -200,16 +228,17 @@ def main() -> None:
         print(
             f"EP {ep:02d}/{args.epochs} ({dt:4.1f}s) | loss={loss_sum/len(train_loader):.3f} | "
             f"ALL_F1={metrics['all_f1']:.2f}% NAME_F1={metrics['name_f1']:.2f}% | "
-            f"T_GEN={metrics['title_gender_acc']:.1f}% T_TYP={metrics['title_type_acc']:.1f}% LINK={metrics['link_acc']:.1f}%"
+            f"T_GEN={metrics['title_gender_acc']:.1f}% T_TYP={metrics['title_type_acc']:.1f}% "
+            f"D_TYP={metrics['doc_type_acc']:.1f}% LINK={metrics['link_acc']:.1f}%"
         )
         if score > best_score:
             best_score = score
-            torch.save({"arch": args.arch, "state_dict": model.state_dict(), "dev_metrics": metrics}, best_path)
+            torch.save({"arch": args.arch, "config": model.get_config(), "state_dict": model.state_dict(), "dev_metrics": metrics}, best_path)
 
     # Final evaluation on all unseen splits using best checkpoint
     ckpt = torch.load(best_path, map_location=device, weights_only=True)
     model.load_state_dict(ckpt["state_dict"])
-    results = {"arch": args.arch, "seed": args.seed, "params": n_params, "splits": {}}
+    results = {"arch": args.arch, "config": model.get_config(), "seed": args.seed, "params": n_params, "splits": {}}
     for split in ["test_lno", "test_lto", "test_lno_lto", "quarantine"]:
         ds = NeuralNerDataset(data_dir / f"{split}.jsonl")
         ld = DataLoader(ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate_ner)
@@ -218,9 +247,9 @@ def main() -> None:
         print(
             f"EVAL {split:12s} | ALL_F1={m['all_f1']:.2f}% | NAME_F1={m['name_f1']:.2f}% "
             f"(FP={m['name_fp']}, FN={m['name_fn']}) | T_GEN={m['title_gender_acc']:.1f}% "
-            f"T_TYP={m['title_type_acc']:.1f}% LINK={m['link_acc']:.1f}%"
+            f"T_TYP={m['title_type_acc']:.1f}% D_TYP={m['doc_type_acc']:.1f}% LINK={m['link_acc']:.1f}%"
         )
-    (out_dir / f"{args.arch}_seed{args.seed}_metrics.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    (out_dir / f"{stem}_metrics.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

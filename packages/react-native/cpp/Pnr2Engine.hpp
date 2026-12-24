@@ -10,19 +10,15 @@ namespace margelo::nitro::datacomvn_tinyaeroner {
 /**
  * Pure C++20 inference engine for `HierSepCNN_CRF` (`PNR2` INT8 format).
  *
- * Zero third-party dependencies. Exact mathematical mirror of `src/neural/`:
- *  - Factored Character CNN (`k=3,5`, `24ch`, 12 leading + 4 trailing code points)
- *  - 16-dim Token structural metadata encoder
- *  - 6 Pre-Norm Depthwise-Separable Dilated CNN blocks (`DIM=64, H=96, k=5, dil=[1,2,4,1,2,4]`)
- *  - Head 1: 13-tag BIO emissions + BIO-masked Viterbi + Forward-Backward marginals
- *  - Head 2: TITLE span mean-pool -> gender (3) & pax type (4) softmax
- *  - Head 3: Biaffine 32d + 10d pair geometry with O(1) blank-line prefix sum
+ * Zero third-party dependencies. Supports dynamic model config from manifest JSON
+ * (`dim`, `blockHidden`, `dilations`, `linkDim`, `charHidden`, `tokCharOut`, optional Head 4 `doc_type_head`),
+ * running both v1 (`133 KB`, 107K params) and v2 (`517 KB`, 473K params) binaries.
  *
  * Not internally synchronized; callers must guard concurrent access (e.g., via `std::mutex`).
  */
 class Pnr2Engine final {
 public:
-  static constexpr const char* KERNEL_VERSION = "hiersepcnn-crf-pnr2-v1";
+  static constexpr const char* KERNEL_VERSION = "hiersepcnn-crf-pnr2-v2";
   static constexpr size_t MAX_SEQ_TOKENS = 512;
   static constexpr size_t NUM_BIO_LABELS = 13;
   static constexpr size_t DIM = 64;
@@ -89,13 +85,30 @@ public:
     std::vector<float> probs;
   };
 
+  struct DocAttrPrediction {
+    uint8_t docType = 0; // 0=UNKNOWN, 1=CCCD, 2=PASSPORT
+    float docTypeConf = 0.0f;
+  };
+
   struct Prediction {
     std::vector<uint8_t> bioIds;
     std::vector<float> marginals;
     std::vector<NeuralSpan> spans;
     std::vector<TitleAttrPrediction> titleAttrs;
+    std::vector<DocAttrPrediction> docAttrs; // aligned with DOC spans when hasDocTypeHead=true
     std::vector<LinkPrediction> links;
     double inferenceMs = 0.0;
+  };
+
+  struct ModelConfig {
+    size_t dim = DIM;
+    size_t blockHidden = BLOCK_H;
+    size_t numBlocks = NUM_BLOCKS;
+    std::vector<int> dilations = {1, 2, 4, 1, 2, 4};
+    size_t linkDim = LINK_D;
+    size_t charHidden = CHAR_H;
+    size_t tokCharOut = TOK_CHAR_OUT;
+    bool hasDocTypeHead = false;
   };
 
   Pnr2Engine();
@@ -114,6 +127,7 @@ public:
   size_t rawBytes() const noexcept { return rawBytes_; }
   size_t paramCount() const noexcept { return paramCount_; }
   double lastInferenceMs() const noexcept { return lastInferenceMs_; }
+  const ModelConfig& config() const noexcept { return weights_.cfg; }
 
   /**
    * Direct C++ inference entrypoint on pre-parsed tokens.
@@ -154,14 +168,15 @@ private:
   };
 
   struct ModelWeights {
+    ModelConfig cfg;
     std::vector<float> embBase;
     std::vector<float> embCase;
     std::vector<float> embMod;
     std::vector<float> embTone;
     std::vector<float> embScript;
-    std::vector<float> c3W; // transposed at load time to [CHAR_H, 3, CHAR_DIM] for contiguous SIMD
+    std::vector<float> c3W;
     std::vector<float> c3B;
-    std::vector<float> c5W; // transposed at load time to [CHAR_H, 5, CHAR_DIM] for contiguous SIMD
+    std::vector<float> c5W;
     std::vector<float> c5B;
     std::vector<float> cProjW;
     std::vector<float> cProjB;
@@ -169,7 +184,7 @@ private:
     std::vector<float> inProjB;
     std::vector<float> inNormW;
     std::vector<float> inNormB;
-    SepBlockWeights blocks[NUM_BLOCKS];
+    std::vector<SepBlockWeights> blocks;
     std::vector<float> outNormW;
     std::vector<float> outNormB;
     std::vector<float> bioW;
@@ -181,6 +196,8 @@ private:
     std::vector<float> tGenB;
     std::vector<float> tTypeW;
     std::vector<float> tTypeB;
+    std::vector<float> dTypeW; // optional Head 4: [3, dim]
+    std::vector<float> dTypeB; // optional Head 4: [3]
     std::vector<float> attrMlpW;
     std::vector<float> attrMlpB;
     std::vector<float> nameMlpW;
@@ -192,7 +209,7 @@ private:
     size_t paramCount = 0;
   };
 
-  // Reusable scratch workspace (avoids per-token and per-call heap churn)
+  // Reusable scratch workspace (dynamic dims — supports 133 KB v1 and ~0.5–2 MB v2!)
   struct Workspace {
     std::vector<uint32_t> cpScratch;
     std::vector<float> x;
@@ -206,12 +223,23 @@ private:
     std::vector<float> beta;
     std::vector<int32_t> blankPrefix;
     std::vector<float> nameProj;
-    std::vector<float> linkScores;
+    std::vector<float> c3Out;
+    std::vector<float> c5Out;
+    std::vector<float> pooled;
+    std::vector<float> inCat;
+    std::vector<float> xPre;
+    std::vector<float> pw1Out;
+    std::vector<float> pw2Out;
+    std::vector<float> pooledTmp;
+    std::vector<float> repBuf;
+    std::vector<float> aProj;
+    std::vector<float> aU;
     std::vector<size_t> nameSpanIndices;
     std::vector<size_t> titleSpanIndices;
+    std::vector<size_t> docSpanIndices;
     std::vector<size_t> attrSpanIndices;
 
-    void ensureSeqCapacity(size_t seqLen);
+    void ensureSeqCapacity(size_t seqLen, const ModelConfig& cfg);
   };
 
   static std::string serializePredictionJson(const Prediction& pred);

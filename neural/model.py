@@ -174,18 +174,35 @@ class SepDilatedBlock(nn.Module):
 
 
 class HierPassengerNER(nn.Module):
-    def __init__(self, arch: str = "sepcnn", dim: int = 64, dropout: float = 0.15) -> None:
+    def __init__(
+        self,
+        arch: str = "sepcnn",
+        dim: int = 64,
+        block_hidden: int = 96,
+        dilations: list[int] | None = None,
+        link_dim: int = 32,
+        char_hidden: int = 24,
+        tok_char_out: int = 48,
+        has_doc_type_head: bool = False,
+        dropout: float = 0.15,
+    ) -> None:
         super().__init__()
         self.arch = arch
         self.dim = dim
-        self.char_enc = FactoredCharTokenEncoder(char_hidden=24, tok_out=48)
-        self.in_proj = nn.Linear(48 + TOKEN_META_DIM, dim)
+        self.block_hidden = block_hidden
+        self.dilations = list(dilations) if dilations is not None else [1, 2, 4, 1, 2, 4]
+        self.link_dim = link_dim
+        self.char_hidden = char_hidden
+        self.tok_char_out = tok_char_out
+        self.has_doc_type_head = has_doc_type_head
+
+        self.char_enc = FactoredCharTokenEncoder(char_hidden=char_hidden, tok_out=tok_char_out)
+        self.in_proj = nn.Linear(tok_char_out + TOKEN_META_DIM, dim)
         self.in_norm = nn.LayerNorm(dim)
 
         if arch == "sepcnn":
-            dils = [1, 2, 4, 1, 2, 4]
             self.blocks = nn.ModuleList(
-                [SepDilatedBlock(dim=dim, hidden=96, kernel=5, dilation=d, dropout=dropout) for d in dils]
+                [SepDilatedBlock(dim=dim, hidden=block_hidden, kernel=5, dilation=d, dropout=dropout) for d in self.dilations]
             )
             self.out_norm = nn.LayerNorm(dim)
         elif arch == "bigru":
@@ -203,14 +220,30 @@ class HierPassengerNER(nn.Module):
         self.title_gender_head = nn.Linear(dim, 3)
         self.title_type_head = nn.Linear(dim, 4)
 
-        # Head 3: Biaffine 32d + 10d pairwise geometry (`attr -> name | NONE`)
-        self.attr_mlp = nn.Linear(dim * 3, 32)
-        self.name_mlp = nn.Linear(dim * 3, 32)
-        self.biaffine_U = nn.Parameter(torch.empty(32, 32))
-        self.none_vec = nn.Parameter(torch.empty(32))
+        # Optional Head 4: DOC span type (`0=UNKNOWN, 1=CCCD, 2=PASSPORT`) — eliminates passport cue regex!
+        if has_doc_type_head:
+            self.doc_type_head = nn.Linear(dim, 3)
+
+        # Head 3: Biaffine link_dim + 10d pairwise geometry (`attr -> name | NONE`)
+        self.attr_mlp = nn.Linear(dim * 3, link_dim)
+        self.name_mlp = nn.Linear(dim * 3, link_dim)
+        self.biaffine_U = nn.Parameter(torch.empty(link_dim, link_dim))
+        self.none_vec = nn.Parameter(torch.empty(link_dim))
         self.pair_w = nn.Linear(PAIR_FEAT_DIM, 1, bias=False)
         nn.init.xavier_uniform_(self.biaffine_U)
         nn.init.uniform_(self.none_vec, -0.1, 0.1)
+
+    def get_config(self) -> dict:
+        return {
+            "dim": self.dim,
+            "blockHidden": self.block_hidden,
+            "numBlocks": len(self.dilations),
+            "dilations": self.dilations,
+            "linkDim": self.link_dim,
+            "charHidden": self.char_hidden,
+            "tokCharOut": self.tok_char_out,
+            "hasDocTypeHead": self.has_doc_type_head,
+        }
 
     def encode(
         self,
@@ -259,6 +292,15 @@ class HierPassengerNER(nn.Module):
                 tt = torch.tensor([ta["type"]], dtype=torch.long, device=device)
                 attr_loss = attr_loss + F.cross_entropy(lg, tg) + F.cross_entropy(lt, tt)
                 attr_n += 1
+
+            # Head 4: DOC type attributes (`1=CCCD, 2=PASSPORT`)
+            if self.has_doc_type_head:
+                for da in item.get("docAttrs", []):
+                    pooled = hb[da["tStart"]:da["tEnd"]].mean(dim=0)
+                    ld = self.doc_type_head(pooled).unsqueeze(0)
+                    td = torch.tensor([da["docType"]], dtype=torch.long, device=device)
+                    attr_loss = attr_loss + F.cross_entropy(ld, td)
+                    attr_n += 1
 
             # Head 3: Biaffine link (`attr -> name_idx | NONE`)
             n_spans = item["nameSpans"]

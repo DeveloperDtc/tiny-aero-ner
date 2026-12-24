@@ -106,6 +106,7 @@ class NeuralNerDataset(Dataset):
                         "bio": np.array(row["bio"], dtype=np.int64),
                         "nameSpans": name_spans,
                         "titleAttrs": row["titleAttrs"],
+                        "docAttrs": row.get("docAttrs", []),
                         "links": links_with_geom,
                         "raw": row,
                     }

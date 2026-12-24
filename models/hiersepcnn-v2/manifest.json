@@ -1,0 +1,27 @@
+{
+  "name": "hiersepcnn-crf-pnr2-v2",
+  "format": "PNR2",
+  "quantization": "per-channel-symmetric-int8",
+  "rawBytes": 529188,
+  "sha256": "d24d107aefdc4ebd84f8e3c63845c19b8d2da2550ff2f509d06f64b7057d6bd0",
+  "config": {
+    "dim": 128,
+    "blockHidden": 192,
+    "numBlocks": 8,
+    "dilations": [
+      1,
+      2,
+      4,
+      8,
+      1,
+      2,
+      4,
+      8
+    ],
+    "linkDim": 48,
+    "charHidden": 32,
+    "tokCharOut": 64,
+    "hasDocTypeHead": true
+  },
+  "zeroHeuristicsNativeParser": true
+}

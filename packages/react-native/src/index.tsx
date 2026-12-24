@@ -5,11 +5,11 @@
  * (chat, multi-message pastes, Excel, and future batch CCCD/passport OCR).
  *
  * ## Dual-Runtime, Single-Binary Architecture (`PNR2`)
- * Both runtimes consume the **exact same `model.pnr2` (~132.7 KB INT8)** binary:
+ * Both runtimes consume the same `PNR2` INT8 binary (`v1` ~133 KB or `v2` ~517 KB):
  * - **`NitroRunner`** — React Native production (iOS & Android) executing the
- *   shared C++20 Nitro HybridObject (`TinyAeroNer`) directly over JSI.
- * - **`PureTsRunner`** — Expo Go, Web, Node, and JS-only RevoPush OTA fallback
- *   executing the mathematical mirror in pure TypeScript.
+ *   shared C++20 Nitro HybridObject (`TinyAeroNer`) directly over JSI (`parse()`
+ *   runs tokenizer + chunker + model + deterministic validation 100% in C++20).
+ * - **`PureTsRunner`** — JS/TS fallback when native Nitro bindings are absent.
  *
  * Use {@link createNerRunner} to pick `NitroRunner` automatically when linked
  * and fall back cleanly to `PureTsRunner` otherwise, or call the top-level
@@ -33,6 +33,7 @@ export type {
   InferRequest,
   InferResponse,
   KernelStatus,
+  NativeDocAttrPrediction,
   NativeInferError,
   NativeInferResult,
   NativeLinkPrediction,
@@ -64,7 +65,7 @@ export function getEngineInfo(): string {
 }
 
 /**
- * Direct Nitro wrapper loading a `PNR2` INT8 `ArrayBuffer` (~132.7 KB) into C++.
+ * Direct Nitro wrapper loading a `PNR2` INT8 `ArrayBuffer` (`v1` ~133 KB or `v2` ~517 KB) into C++.
  */
 export function loadModel(weightsBuffer: ArrayBuffer): boolean {
   return requireTinyAeroNerHybridObject().loadModel(weightsBuffer);
@@ -75,6 +76,19 @@ export function loadModel(weightsBuffer: ArrayBuffer): boolean {
  */
 export function isModelLoaded(): boolean {
   return requireTinyAeroNerHybridObject().isModelLoaded();
+}
+
+/**
+ * Direct end-to-end native C++20 wrapper:
+ * `rawText` -> C++ Tokenizer -> Chunker (<=512) -> `PNR2` INT8 model
+ * -> deterministic calendar/CCCD/age validation -> `ParseResult` JSON string.
+ */
+export function parse(
+  rawText: string,
+  flightDate?: string,
+  today?: string
+): string {
+  return requireTinyAeroNerHybridObject().parse(rawText, flightDate, today);
 }
 
 /**

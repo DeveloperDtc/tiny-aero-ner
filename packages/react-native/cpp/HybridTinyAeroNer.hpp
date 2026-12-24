@@ -4,6 +4,7 @@
 #include "Pnr2Engine.hpp"
 
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace margelo::nitro::datacomvn_tinyaeroner {
@@ -12,8 +13,8 @@ namespace margelo::nitro::datacomvn_tinyaeroner {
  * Shared C++20 Nitro HybridObject implementation for `@datacomvn/tiny-aero-ner`.
  *
  * Runs identically on iOS and Android via Nitro Modules JSI bindings.
- * Consumes the exact same `PNR2` INT8 binary (`model.pnr2`, ~132.7 KB) used by
- * the pure-TypeScript runtime (`PureTsRunner`) in Expo Go / Web / Node.
+ * `parse()` executes the full pipeline in C++20 (Tokenizer -> Chunker -> PNR2
+ * INT8 model -> deterministic calendar/CCCD/age validation) with zero JS heuristics.
  */
 class HybridTinyAeroNer final : public HybridTinyAeroNerSpec {
 public:
@@ -23,6 +24,9 @@ public:
   std::string getEngineInfo() override;
   bool loadModel(const std::shared_ptr<ArrayBuffer>& weightsBuffer) override;
   bool isModelLoaded() override;
+  std::string parse(const std::string& rawText,
+                    const std::optional<std::string>& flightDate,
+                    const std::optional<std::string>& today) override;
   std::string inferJson(const std::string& inputJson) override;
 
 private:

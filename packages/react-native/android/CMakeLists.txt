@@ -11,6 +11,8 @@ add_library(
         src/main/cpp/cpp-adapter.cpp
         ../cpp/HybridTinyAeroNer.cpp
         ../cpp/Pnr2Engine.cpp
+        ../cpp/Tokenizer.cpp
+        ../cpp/NativeParser.cpp
 )
 
 # Add Nitrogen specs :)

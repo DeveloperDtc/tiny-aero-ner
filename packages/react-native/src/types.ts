@@ -77,8 +77,13 @@ export interface NativeLinkPrediction {
   readonly probs: readonly number[];
 }
 
+export interface NativeDocAttrPrediction {
+  readonly docType: 0 | 1 | 2;
+  readonly docTypeConf: number;
+}
+
 /**
- * Native 3-head `HierSepCNN_CRF` prediction JSON returned by C++ `inferJson()`.
+ * Native 3/4-head `HierSepCNN_CRF` prediction JSON returned by C++ `inferJson()`.
  */
 export interface NativeNeuralPrediction {
   readonly bioIds: readonly number[];
@@ -86,6 +91,7 @@ export interface NativeNeuralPrediction {
   readonly marginals: readonly number[];
   readonly spans: readonly NativeNeuralSpan[];
   readonly titleAttrs: readonly NativeTitleAttrPrediction[];
+  readonly docAttrs?: readonly NativeDocAttrPrediction[];
   readonly links: readonly NativeLinkPrediction[];
   readonly inferenceMs: number;
 }
@@ -152,14 +158,15 @@ export interface PureTsKernel {
  * Unified inference runner interface shared by {@link NitroRunner} (React Native
  * production via C++ Nitro) and {@link PureTsRunner} (Expo Go / Web / Node).
  *
- * Both implementations load the exact same `model.pnr2` (~132.7 KB INT8)
- * `ArrayBuffer` binary artifact.
+ * Both implementations load the exact same `PNR2` INT8 `ArrayBuffer` binary artifact
+ * (`models/hiersepcnn-v1/model.pnr2` ~133 KB or `models/hiersepcnn-v2/model.pnr2` ~517 KB).
  */
 export interface NerRunner {
   readonly engine: EngineKind;
   getEngineInfo(): EngineInfo;
   loadModel(weightsBuffer: ArrayBuffer): boolean;
   isModelLoaded(): boolean;
+  parse?(rawText: string, flightDate?: string, today?: string): string;
   inferJson(inputJson: string): string;
   infer(request: InferRequest): InferResponse;
 }

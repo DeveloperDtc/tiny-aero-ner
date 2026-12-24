@@ -268,9 +268,19 @@ const MONTHS_EN = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP'
 function pad2(n: number): string { return String(n).padStart(2, '0'); }
 
 function genDateStr(rng: () => number, yearMin: number, yearMax: number): string {
-  const y = yearMin + Math.floor(rng() * (yearMax - yearMin + 1));
-  const m = 1 + Math.floor(rng() * 12);
-  const d = 1 + Math.floor(rng() * 28);
+  // Ensure solid coverage of 2024-2026 infant DOBs whenever sampling adult/child/infant ranges
+  let y: number;
+  let m: number;
+  let d: number;
+  if (yearMax >= 2023 && yearMax <= 2025 && yearMin < 2010 && chance(rng, 0.14)) {
+    y = chance(rng, 0.45) ? 2025 : chance(rng, 0.85) ? 2024 : 2026;
+    m = y === 2026 ? 1 : 1 + Math.floor(rng() * 12);
+    d = y === 2026 ? 1 + Math.floor(rng() * 3) : 1 + Math.floor(rng() * 28);
+  } else {
+    y = yearMin + Math.floor(rng() * (yearMax - yearMin + 1));
+    m = 1 + Math.floor(rng() * 12);
+    d = 1 + Math.floor(rng() * 28);
+  }
   const r = rng();
   if (r < 0.36) return `${pad2(d)}/${pad2(m)}/${y}`;
   if (r < 0.48) return `${d}/${m}/${y}`;
@@ -422,6 +432,13 @@ interface RawSpanAnno {
   paxIdx: number; // -1 for CONTACT_NAME / DATE_OTHER / unlinked NONE distractor
   titleGender?: 0 | 1 | 2;
   titleType?: 0 | 1 | 2 | 3;
+  docType?: 1 | 2; // 1 = CCCD, 2 = PASSPORT (for Head 4!)
+}
+
+function inferDocTypeFromGenerated(s: string): 1 | 2 {
+  const c = s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (/^(?:CCCD|CMND)?\d{9,12}$/.test(c)) return 1;
+  return 2;
 }
 
 class TextBuilder {
@@ -432,11 +449,12 @@ class TextBuilder {
     s: string,
     label: RawSpanAnno['label'],
     paxIdx: number,
-    meta?: { titleGender?: 0 | 1 | 2; titleType?: 0 | 1 | 2 | 3 },
+    meta?: { titleGender?: 0 | 1 | 2; titleType?: 0 | 1 | 2 | 3; docType?: 1 | 2 },
   ): void {
     const start = this.text.length;
     this.text += s;
-    this.spans.push({ start, end: this.text.length, label, paxIdx, ...meta });
+    const docType = label === 'DOC' ? (meta?.docType ?? inferDocTypeFromGenerated(s)) : undefined;
+    this.spans.push({ start, end: this.text.length, label, paxIdx, ...meta, ...(docType ? { docType } : {}) });
   }
 }
 
@@ -449,6 +467,7 @@ type LayoutFamily =
   | 'table_split'
   | 'column_paste'
   | 'multi_msg_paste'
+  | 'gds_pnr'
   | 'zero_pax_chat'
   | 'contact_only'
   | 'noisy_header_only';
@@ -551,26 +570,28 @@ function buildSample(
     const r = rng();
     if (r < 0.08) family = 'zero_pax_chat';
     else if (r < 0.12) family = 'contact_only';
-    else if (r < 0.28) family = 'labeled_block_rev';
-    else if (r < 0.42) family = 'table_csv_split';
-    else if (r < 0.56) family = 'bracket_inline';
-    else if (r < 0.78) family = 'inline_prose';
-    else if (r < 0.88) family = 'multi_msg_paste';
+    else if (r < 0.26) family = 'labeled_block_rev';
+    else if (r < 0.39) family = 'table_csv_split';
+    else if (r < 0.52) family = 'bracket_inline';
+    else if (r < 0.72) family = 'inline_prose';
+    else if (r < 0.84) family = 'multi_msg_paste';
+    else if (r < 0.90) family = 'gds_pnr';
     else family = 'column_paste';
   } else {
-    // Iter 5 balanced mix: 12% multi_msg_paste (down from 23% in Iter 4!) so single-line & prose stay sharp!
+    // Track A pure end-to-end v2 mix (adds native GDS PNR + diverse chat/email headers + 2024-2026 infant DOBs!)
     const r = rng();
     if (r < 0.08) family = 'zero_pax_chat';
     else if (r < 0.12) family = 'contact_only';
     else if (r < 0.14) family = 'noisy_header_only';
-    else if (r < 0.32) family = 'single_line_delim';
-    else if (r < 0.53) family = 'inline_prose';
-    else if (r < 0.64) family = 'labeled_block';
-    else if (r < 0.70) family = 'table_tsv';
-    else if (r < 0.75) family = 'table_pipe';
-    else if (r < 0.82) family = 'table_split';
-    else if (r < 0.88) family = 'column_paste';
-    else family = 'multi_msg_paste';
+    else if (r < 0.30) family = 'single_line_delim';
+    else if (r < 0.49) family = 'inline_prose';
+    else if (r < 0.59) family = 'labeled_block';
+    else if (r < 0.65) family = 'table_tsv';
+    else if (r < 0.70) family = 'table_pipe';
+    else if (r < 0.76) family = 'table_split';
+    else if (r < 0.82) family = 'column_paste';
+    else if (r < 0.93) family = 'multi_msg_paste';
+    else family = 'gds_pnr';
   }
 
   const nameLabels = layoutMode === 'lto' ? LTO_LABELS_NAME : TRAIN_LABELS_NAME;
@@ -907,17 +928,28 @@ function buildSample(
       if (mm >= 60) { mm -= 60; hh = (hh + 1) % 24; }
       const ts = `${pad2(hh)}:${pad2(mm)}`;
       const fmt = rng();
-      if (fmt < 0.42) {
+      if (fmt < 0.26) {
         tb.add(`[${ts}] `);
         tb.addSpan(applyTextStyle(senderShort, style), 'CONTACT_NAME', -1);
         tb.add(': ');
-      } else if (fmt < 0.72) {
+      } else if (fmt < 0.46) {
         tb.addSpan(applyTextStyle(senderShort, style), 'CONTACT_NAME', -1);
         tb.add(` (${ts}): `);
-      } else if (fmt < 0.88) {
+      } else if (fmt < 0.62) {
+        // Messenger / Teams / Zalo dot-separated sender header
+        tb.addSpan(applyTextStyle(senderShort, style), 'CONTACT_NAME', -1);
+        tb.add(` · ${ts}\n`);
+      } else if (fmt < 0.74) {
+        tb.addSpan(applyTextStyle(senderShort, style), 'CONTACT_NAME', -1);
+        tb.add(' đã gửi:\n');
+      } else if (fmt < 0.86) {
         tb.add(`[${pad2(1 + Math.floor(rng() * 28))}/11/2026 ${ts}] `);
         tb.addSpan(applyTextStyle(senderShort, style), 'CONTACT_NAME', -1);
         tb.add(':\n');
+      } else if (fmt < 0.94) {
+        tb.add('From: ');
+        tb.addSpan(applyTextStyle(senderShort, style), 'CONTACT_NAME', -1);
+        tb.add(`\nSent: ${pad2(1 + Math.floor(rng() * 28))}/01/2026 ${ts}\n`);
       } else {
         tb.add(`${ts} - `);
         tb.addSpan(applyTextStyle(senderShort, style), 'CONTACT_NAME', -1);
@@ -926,7 +958,7 @@ function buildSample(
     };
 
     const sepBetween = () => (chance(rng, 0.55) ? '\n\n' : '\n');
-    // Bubble 0: realistic flight / group opener chatter (all `O` except flight date `DATE_OTHER`)
+    // Bubble 0: realistic flight / group opener chatter (all `O` except flight date `DATE_OTHER` — booker pronouns stay `O`!)
     if (chance(rng, 0.82)) {
       addBubblePrefix();
       const route = genRoute(rng);
@@ -935,7 +967,12 @@ function buildSample(
         () => {
           tb.add(applyTextStyle(`Em ơi hỏi giá ${route} ngày `, style));
           tb.addSpan(dt, 'DATE_OTHER', -1);
-          tb.add(applyTextStyle(` tầm ${6 + Math.floor(rng() * 14)}h ${pick(rng, ['sáng', 'chiều', 'tối'])} nhé`, style));
+          tb.add(applyTextStyle(` tầm ${6 + Math.floor(rng() * 14)}h ${pick(rng, ['sáng', 'chiều', 'tối'])} giúp ${pick(rng, ['chị', 'anh', 'mình', 'em'])} nhé`, style));
+        },
+        () => {
+          tb.add(applyTextStyle(`Đặt giúp ${pick(rng, ['chị', 'anh', 'nhà chị', 'vợ chồng anh'])} vé ${route} ngày `, style));
+          tb.addSpan(dt, 'DATE_OTHER', -1);
+          tb.add(applyTextStyle(` nha`, style));
         },
         () => {
           tb.add(applyTextStyle(`Chốt nhóm đi ${pick(rng, ['Huế', 'Phú Quốc', 'Đà Lạt', 'Quy Nhơn', 'Bangkok', 'Tokyo'])} `, style));
@@ -1041,6 +1078,51 @@ function buildSample(
         ]), style));
       }
     }
+  } else if (family === 'gds_pnr') {
+    // Native GDS wire formats (`NM1`, `1.1`, `SSR DOCS`) so the model handles GDS end-to-end (zero tryParseGds needed!)
+    const nPax = 1 + Math.floor(rng() * 2);
+    for (let p = 0; p < nPax; p++) {
+      if (p > 0) tb.add('\n');
+      const full = foldAscii(genName(rng, nameSplit)).toUpperCase();
+      const [sur, giv] = splitVnSurname(full);
+      const gName = giv ? `${sur}/${giv}` : sur;
+      const tSpec = pick(rng, [
+        { text: 'MR', gender: 1 as const, type: 1 as const },
+        { text: 'MS', gender: 2 as const, type: 1 as const },
+        { text: 'MRS', gender: 2 as const, type: 1 as const },
+        { text: 'MSTR', gender: 1 as const, type: 2 as const },
+        { text: 'MISS', gender: 2 as const, type: 2 as const },
+      ]);
+      const pfx = chance(rng, 0.5) ? `NM1` : `1.${p + 1}`;
+      tb.add(pfx);
+      tb.addSpan(gName, 'NAME', p);
+      tb.add(' ');
+      tb.addSpan(tSpec.text, 'TITLE', p, { titleGender: tSpec.gender, titleType: tSpec.type });
+      if (chance(rng, 0.8)) {
+        const y = tSpec.type === 1 ? 1965 + Math.floor(rng() * 40) : 2015 + Math.floor(rng() * 11);
+        const m = 1 + Math.floor(rng() * 12);
+        const d = 1 + Math.floor(rng() * 28);
+        const dobGds = `${pad2(d)}${MONTHS_EN[m - 1]}${chance(rng, 0.5) ? String(y).slice(2) : y}`;
+        const expGds = `${pad2(d)}${MONTHS_EN[m - 1]}${chance(rng, 0.5) ? String(2028 + Math.floor(rng() * 8)).slice(2) : 2028 + Math.floor(rng() * 8)}`;
+        const isCccd = chance(rng, 0.25);
+        const cccdCd = (y >= 2000 ? 2 : 0) + (tSpec.gender === 1 ? 0 : 1);
+        const docCode = isCccd
+          ? `${String(1 + Math.floor(rng() * 96)).padStart(3, '0')}${cccdCd}${String(y).slice(2)}${String(Math.floor(rng() * 1_000_000)).padStart(6, '0')}`
+          : `${pick(rng, ['C', 'P', 'E', 'B', 'K'])}${String(Math.floor(rng() * 9000000) + 1000000)}`;
+        const cc = pick(rng, ['VNM', 'USA', 'KOR', 'JPN', 'SGP']);
+        const gCode = tSpec.gender === 1 ? 'M' : 'F';
+        tb.add(`\nSSR DOCS ${pick(rng, ['VN', 'VJ', 'QH'])} HK1 ${isCccd ? 'I' : 'P'}/${cc}/`);
+        tb.addSpan(docCode, 'DOC', p, { docType: isCccd ? 1 : 2 });
+        tb.add(`/${cc}/`);
+        tb.addSpan(dobGds, 'DOB', p);
+        tb.add('/');
+        tb.addSpan(gCode, 'TITLE', p, { titleGender: tSpec.gender, titleType: 0 });
+        tb.add('/');
+        if (chance(rng, 0.85)) tb.addSpan(expGds, 'DATE_OTHER', -1);
+        tb.add('/');
+        tb.add(gName);
+      }
+    }
   } else if (family === 'bracket_inline') {
     const nPax = 1 + Math.floor(rng() * 2);
     for (let p = 0; p < nPax; p++) {
@@ -1070,6 +1152,7 @@ function buildSample(
     paxIdx: number;
     titleGender?: 0 | 1 | 2;
     titleType?: 0 | 1 | 2 | 3;
+    docType?: 1 | 2;
   }
   const tokSpans: TokSpan[] = [];
   for (const sp of tb.spans) {
@@ -1097,14 +1180,18 @@ function buildSample(
       paxIdx: sp.paxIdx,
       titleGender: sp.titleGender,
       titleType: sp.titleType,
+      docType: sp.docType,
     });
   }
 
-  // Build Head 2 (TITLE attrs) & Head 3 (Biaffine link targets — now includes true NONE = -1!)
+  // Build Head 2 (TITLE attrs), Head 4 (DOC type attrs), & Head 3 (Biaffine link targets — true NONE = -1!)
   const nameSpans = tokSpans.filter(s => s.label === 'NAME');
   const titleAttrs = tokSpans
     .filter(s => s.label === 'TITLE')
     .map(s => ({ tStart: s.tStart, tEnd: s.tEnd, gender: s.titleGender ?? 0, type: s.titleType ?? 0 }));
+  const docAttrs = tokSpans
+    .filter(s => s.label === 'DOC' && s.docType)
+    .map(s => ({ tStart: s.tStart, tEnd: s.tEnd, docType: s.docType! }));
   const links = tokSpans
     .filter(s => s.label === 'TITLE' || s.label === 'DOB' || s.label === 'DOC')
     .map(s => {
@@ -1134,6 +1221,7 @@ function buildSample(
     bio,
     nameSpans: nameSpans.map(s => ({ tStart: s.tStart, tEnd: s.tEnd, paxIdx: s.paxIdx })),
     titleAttrs,
+    docAttrs,
     links,
   };
 }

@@ -22,7 +22,7 @@ from model import HierPassengerNER
 from torch.utils.data import DataLoader
 
 
-def quantize_state_dict(sd: dict[str, torch.Tensor]) -> tuple[bytes, dict]:
+def quantize_state_dict(sd: dict[str, torch.Tensor], config: dict | None = None) -> tuple[bytes, dict]:
     manifest = []
     blobs: list[bytes] = []
     offset = 0
@@ -68,7 +68,10 @@ def quantize_state_dict(sd: dict[str, torch.Tensor]) -> tuple[bytes, dict]:
         blobs.append(raw + (b"\x00" * pad_end))
         offset += len(raw) + pad_end
 
-    meta_json = json.dumps({"version": 2, "tensors": manifest}, separators=(",", ":")).encode("utf-8")
+    meta_obj: dict = {"version": 2, "tensors": manifest}
+    if config:
+        meta_obj["config"] = config
+    meta_json = json.dumps(meta_obj, separators=(",", ":")).encode("utf-8")
     pad_meta = (4 - ((8 + len(meta_json)) % 4)) % 4
     header = b"PNR2" + struct.pack("<I", len(meta_json)) + meta_json + (b"\x00" * pad_meta)
     return header + b"".join(blobs), {"tensors": manifest, "totalBytes": len(header) + offset}
@@ -101,26 +104,61 @@ def dequantize_into_model(model: HierPassengerNER, blob: bytes) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--ckpt", type=str, required=True)
+    parser.add_argument("--out-bin", type=str, default="artifacts/neural/sepcnn_weights.bin")
+    parser.add_argument("--skip-ts", action="store_true")
     args = parser.parse_args()
 
     ckpt = torch.load(args.ckpt, map_location="cpu", weights_only=True)
     arch = ckpt["arch"]
-    assert arch == "sepcnn", "Only sepcnn has a pure-TS runtime exporter right now."
+    cfg = ckpt.get("config") or {
+        "dim": 64,
+        "blockHidden": 96,
+        "numBlocks": 6,
+        "dilations": [1, 2, 4, 1, 2, 4],
+        "linkDim": 32,
+        "charHidden": 24,
+        "tokCharOut": 48,
+        "hasDocTypeHead": False,
+    }
+    assert arch == "sepcnn", "Only sepcnn has a C++20/TS runtime exporter right now."
 
-    model = HierPassengerNER(arch=arch, dim=64, dropout=0.0)
+    model = HierPassengerNER(
+        arch=arch,
+        dim=cfg["dim"],
+        block_hidden=cfg["blockHidden"],
+        dilations=cfg["dilations"],
+        link_dim=cfg["linkDim"],
+        char_hidden=cfg["charHidden"],
+        tok_char_out=cfg["tokCharOut"],
+        has_doc_type_head=cfg.get("hasDocTypeHead", False),
+        dropout=0.0,
+    )
     model.load_state_dict(ckpt["state_dict"])
     model.eval()
 
-    blob, info = quantize_state_dict(model.state_dict())
+    blob, info = quantize_state_dict(model.state_dict(), config=cfg)
     raw_bytes = len(blob)
-    print(f"Packed PNR2 INT8 size: {raw_bytes:,} bytes ({raw_bytes / 1024:.1f} KB)")
+    print(f"Packed PNR2 INT8 size: {raw_bytes:,} bytes ({raw_bytes / 1024:.1f} KB) | config={cfg}")
 
-    out_bin = Path("artifacts/neural/sepcnn_weights.bin")
+    out_bin = Path(args.out_bin)
     out_bin.parent.mkdir(parents=True, exist_ok=True)
     out_bin.write_bytes(blob)
+    if args.skip_ts:
+        print(f"Exported binary only to {out_bin}")
+        return
 
     # Verify quantized degradation & generate live parity vectors!
-    q_model = HierPassengerNER(arch=arch, dim=64, dropout=0.0)
+    q_model = HierPassengerNER(
+        arch=arch,
+        dim=cfg["dim"],
+        block_hidden=cfg["blockHidden"],
+        dilations=cfg["dilations"],
+        link_dim=cfg["linkDim"],
+        char_hidden=cfg["charHidden"],
+        tok_char_out=cfg["tokCharOut"],
+        has_doc_type_head=cfg.get("hasDocTypeHead", False),
+        dropout=0.0,
+    )
     dequantize_into_model(q_model, blob)
     q_model.eval()
 
