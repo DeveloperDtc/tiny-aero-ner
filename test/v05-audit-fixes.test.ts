@@ -190,4 +190,65 @@ describe('v0.5 audit fixes (Opus 5.6 + Gemini 4 Neon)', () => {
     const bnd = parsePassengers('Bé Nguyễn Minh An 01/03/2014', { today: '2026-01-10' });
     assert.equal(bnd.passengers[0].fields.type.status, 'review');
   });
+
+  it('auto-accepts 2-digit birth years < 2000 and flags >= 2000 as TWO_DIGIT_YEAR review', () => {
+    const r99 = parsePassengers('Nguyễn Văn An 15/03/99', OPTS);
+    assert.equal(r99.passengers[0].fields.birthday.value, '1999-03-15');
+    assert.equal(r99.passengers[0].fields.birthday.status, 'accepted');
+    assert.ok(!r99.passengers[0].fields.birthday.reasons.includes('TWO_DIGIT_YEAR'));
+
+    const r85 = parsePassengers('Trần Thị Lan 12/08/85', OPTS);
+    assert.equal(r85.passengers[0].fields.birthday.value, '1985-08-12');
+    assert.equal(r85.passengers[0].fields.birthday.status, 'accepted');
+
+    const r00 = parsePassengers('Lê Văn Bình 01/01/00', OPTS);
+    assert.equal(r00.passengers[0].fields.birthday.value, '2000-01-01');
+    assert.equal(r00.passengers[0].fields.birthday.status, 'review');
+    assert.ok(r00.passengers[0].fields.birthday.reasons.includes('TWO_DIGIT_YEAR'));
+
+    const r10 = parsePassengers('Nguyễn Minh Khang 05/06/10', OPTS);
+    assert.equal(r10.passengers[0].fields.birthday.value, '2010-06-05');
+    assert.equal(r10.passengers[0].fields.birthday.status, 'review');
+    assert.ok(r10.passengers[0].fields.birthday.reasons.includes('TWO_DIGIT_YEAR'));
+
+    // Table parser
+    const tbl = parsePassengers('STT\tHọ tên\tNgày sinh\n1\tNguyễn Văn An\t15/03/99\n2\tBé Minh Khang\t05/06/10', OPTS);
+    assert.equal(tbl.passengers[0].fields.birthday.status, 'accepted');
+    assert.equal(tbl.passengers[1].fields.birthday.status, 'review');
+    assert.ok(tbl.passengers[1].fields.birthday.reasons.includes('TWO_DIGIT_YEAR'));
+
+    // GDS parser
+    const gds = parsePassengers(
+      '1.1NGUYEN/VAN AN MR\nSSR DOCS VN HK1 P/VNM/C1234567/VNM/15MAR95/M/15MAR30/NGUYEN/VAN AN',
+      OPTS,
+    );
+    assert.equal(gds.passengers[0].fields.birthday.value, '1995-03-15');
+    assert.equal(gds.passengers[0].fields.birthday.status, 'accepted');
+    const gds2010 = parsePassengers(
+      '1.1NGUYEN/MINH KHANG MSTR\nSSR DOCS VN HK1 P/VNM/C7654321/VNM/05JUN10/M/15MAR30/NGUYEN/MINH KHANG',
+      OPTS,
+    );
+    assert.equal(gds2010.passengers[0].fields.birthday.value, '2010-06-05');
+    assert.equal(gds2010.passengers[0].fields.birthday.status, 'review');
+    assert.ok(gds2010.passengers[0].fields.birthday.reasons.includes('TWO_DIGIT_YEAR'));
+
+    // Vietnamese "2k" year shorthand auto-accepted in full dates (`2k`, `2k1`, `2k10`)
+    const k0 = parsePassengers('Nguyễn Văn An 15/03/2k', OPTS);
+    assert.equal(k0.passengers[0].fields.birthday.value, '2000-03-15');
+    assert.equal(k0.passengers[0].fields.birthday.status, 'accepted');
+    const k1 = parsePassengers('Trần Thị Lan 12/08/2k1', OPTS);
+    assert.equal(k1.passengers[0].fields.birthday.value, '2001-08-12');
+    assert.equal(k1.passengers[0].fields.birthday.status, 'accepted');
+    const k10 = parsePassengers('Nguyễn Minh Khang 05/06/2K10', OPTS);
+    assert.equal(k10.passengers[0].fields.birthday.value, '2010-06-05');
+    assert.equal(k10.passengers[0].fields.birthday.status, 'accepted');
+    const tbl2k = parsePassengers('STT\tHọ tên\tNgày sinh\n1\tTrần Thị Lan\t12/08/2k1\n2\tBé An\t05/06/2k10', OPTS);
+    assert.equal(tbl2k.passengers[0].fields.birthday.status, 'accepted');
+    assert.equal(tbl2k.passengers[1].fields.birthday.status, 'accepted');
+    // Year-only `sn 2k5` -> INCOMPLETE_DOB_YEAR_ONLY warning (never fabricates 01/01)
+    const kYearOnly = parsePassengers('Nguyễn Văn An sn 2k5', OPTS);
+    assert.equal(kYearOnly.passengers[0].fields.birthday.value, undefined);
+    assert.equal(kYearOnly.passengers[0].needsReview, true);
+    assert.ok(kYearOnly.passengers[0].warnings.includes('INCOMPLETE_DOB_YEAR_ONLY'));
+  });
 });

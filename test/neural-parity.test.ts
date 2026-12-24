@@ -136,7 +136,7 @@ describe('Track B HierSepCNN_CRF INT8 pure-TS runtime & full 3-head parity', () 
     assert.equal(empty.engine, 'neural');
     assert.equal(empty.passengers.length, 0);
 
-    // GDS protocol handled deterministically
+    // GDS protocol handled deterministically (`15MAR95` -> 1995 < 2000 auto-accepted)
     const gds = parsePassengersNeural(
       '1.1NGUYEN/VAN AN MR\nSSR DOCS VN HK1 P/VNM/C1234567/VNM/15MAR95/M/15MAR30/NGUYEN/VAN AN',
       { flightDate: '2026-06-15', today: '2026-01-10' },
@@ -144,8 +144,36 @@ describe('Track B HierSepCNN_CRF INT8 pure-TS runtime & full 3-head parity', () 
     assert.equal(gds.engine, 'neural');
     assert.equal(gds.passengers.length, 1);
     assert.equal(gds.passengers[0].fields.birthday.value, '1995-03-15');
-    assert.equal(gds.passengers[0].fields.birthday.status, 'review'); // TWO_DIGIT_YEAR
+    assert.equal(gds.passengers[0].fields.birthday.status, 'accepted');
     assert.equal(gds.passengers[0].data.documentCode, 'C1234567');
+
+    // Two-digit year rule: < 2000 auto-accepted, >= 2000 requires review (`TWO_DIGIT_YEAR`)
+    const d99 = parseNeuralDateSpan('15/03/99', '2026-01-10');
+    assert.equal(d99.iso, '1999-03-15');
+    assert.ok(!d99.reasons.includes('TWO_DIGIT_YEAR'));
+    const d00 = parseNeuralDateSpan('01/01/00', '2026-01-10');
+    assert.equal(d00.iso, '2000-01-01');
+    assert.ok(d00.reasons.includes('TWO_DIGIT_YEAR'));
+    const d10 = parseNeuralDateSpan('05/06/10', '2026-01-10');
+    assert.equal(d10.iso, '2010-06-05');
+    assert.ok(d10.reasons.includes('TWO_DIGIT_YEAR'));
+    const d30 = parseNeuralDateSpan('15MAR30', '2026-01-10');
+    assert.equal(d30.notDob, true);
+    assert.ok(d30.reasons.includes('DOC_EXPIRED_OR_EXPIRY_CUE'));
+
+    // Vietnamese "2k" year shorthand (`2k`->2000, `2k1`->2001, `2k10`->2010) auto-accepted
+    const d2k = parseNeuralDateSpan('15/03/2k', '2026-01-10');
+    assert.equal(d2k.iso, '2000-03-15');
+    assert.deepEqual(d2k.reasons, []);
+    const d2k1 = parseNeuralDateSpan('12/08/2k1', '2026-01-10');
+    assert.equal(d2k1.iso, '2001-08-12');
+    assert.deepEqual(d2k1.reasons, []);
+    const d2k10 = parseNeuralDateSpan('05/06/2K10', '2026-01-10');
+    assert.equal(d2k10.iso, '2010-06-05');
+    assert.deepEqual(d2k10.reasons, []);
+    const d2k30 = parseNeuralDateSpan('15/03/2k30', '2026-01-10');
+    assert.equal(d2k30.notDob, true);
+    assert.ok(d2k30.reasons.includes('DOB_OUT_OF_RANGE'));
 
     // Bounded latency on large 60-pax paste via safe blank-line chunking
     const big = Array.from({ length: 60 }, (_, i) => `${i + 1}. Nguyen Van An 15/03/1995 001095123456`).join('\n');

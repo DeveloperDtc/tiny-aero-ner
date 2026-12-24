@@ -89,7 +89,7 @@ export function parseNeuralDateSpan(
     if (iso > todayIso) {
       return { notDob: true, reasons: ['DOB_OUT_OF_RANGE'] };
     }
-    if (twoDigit) reasons.push('TWO_DIGIT_YEAR');
+    if (twoDigit && y >= 2000) reasons.push('TWO_DIGIT_YEAR');
     return { iso, reasons };
   };
 
@@ -118,23 +118,32 @@ export function parseNeuralDateSpan(
     return finalize(y, m, d, twoDigit);
   }
 
-  // Numeric separated (anchored): YYYY-MM-DD / DD/MM/YYYY / DD-MM-YY / DD.MM.YYYY
-  const mSep = work.match(/^(\d{1,4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{2,4})$/);
+  // Numeric separated (anchored): YYYY-MM-DD / DD/MM/YYYY / DD-MM-YY / DD.MM.YYYY / DD/MM/2k5
+  const mSep = work.match(/^(\d{1,4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{2,4}|2[kK]\d{0,2})$/);
   if (mSep) {
     let a = Number(mSep[1]);
     let b = Number(mSep[2]);
-    let c = Number(mSep[3]);
-    if (mSep[1].length === 4) {
-      return finalize(a, b, c, false);
-    }
-    const twoDigit = mSep[3].length === 2;
-    if (twoDigit) {
-      const cent = Math.floor(refYear / 100) * 100;
-      const cand2000 = cent + c;
-      if (cand2000 > refYear && cand2000 <= refYear + 15) {
-        return { notDob: true, reasons: ['DOC_EXPIRED_OR_EXPIRY_CUE'] };
+    let c = 0;
+    let twoDigit = false;
+    if (/^2[kK]\d{0,2}$/.test(mSep[3])) {
+      c = 2000 + (mSep[3].length > 2 ? Number(mSep[3].slice(2)) : 0);
+      if (c > refYear) {
+        return { notDob: true, reasons: ['DOB_OUT_OF_RANGE'] };
       }
-      c = cand2000 > refYear ? cent - 100 + c : cand2000;
+    } else {
+      c = Number(mSep[3]);
+      if (mSep[1].length === 4) {
+        return finalize(a, b, c, false);
+      }
+      twoDigit = mSep[3].length === 2;
+      if (twoDigit) {
+        const cent = Math.floor(refYear / 100) * 100;
+        const cand2000 = cent + c;
+        if (cand2000 > refYear && cand2000 <= refYear + 15) {
+          return { notDob: true, reasons: ['DOC_EXPIRED_OR_EXPIRY_CUE'] };
+        }
+        c = cand2000 > refYear ? cent - 100 + c : cand2000;
+      }
     }
     if (a <= 12 && b > 12 && b <= 31) {
       const tmp = a; a = b; b = tmp;

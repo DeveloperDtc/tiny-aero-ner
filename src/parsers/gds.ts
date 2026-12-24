@@ -283,7 +283,9 @@ export function tryParseGds(
         // CCCD cross-check for `I` docs in SSR DOCS
         const docReasons: ReasonCode[] = [];
         const dobReasons: ReasonCode[] = [];
-        if (dobParsed.twoDigit) dobReasons.push('TWO_DIGIT_YEAR');
+        if (dobParsed.twoDigit && dobParsed.iso && Number(dobParsed.iso.slice(0, 4)) >= 2000) {
+          dobReasons.push('TWO_DIGIT_YEAR');
+        }
         if (isFutureDob) dobReasons.push('DOB_OUT_OF_RANGE');
         if (docType === 'CCCD' && /^\d{12}$/.test(docCode) && dobParsed.iso) {
           const cd = Number(docCode[3]);
@@ -360,7 +362,7 @@ export function tryParseGds(
       const pd = parseGdsDate(mDob[1], refYear);
       if (pd.iso) {
         dobIso = pd.iso;
-        if (pd.twoDigit) dobReasons.push('TWO_DIGIT_YEAR');
+        if (pd.twoDigit && Number(pd.iso.slice(0, 4)) >= 2000) dobReasons.push('TWO_DIGIT_YEAR');
         if (pd.iso > todayIso) dobReasons.push('DOB_OUT_OF_RANGE');
       }
       rest = rest.replace(mDob[0], '').trim();
@@ -432,7 +434,7 @@ export function tryParseGds(
         givenName: infGiv,
         paxType: 'INF',
         dob: infDob,
-        dobReasons: infTwoDigit ? ['TWO_DIGIT_YEAR'] : [],
+        dobReasons: infTwoDigit && infDob && Number(infDob.slice(0, 4)) >= 2000 ? ['TWO_DIGIT_YEAR'] : [],
         docReasons: [],
         span: [lineStart, lineEnd],
       });

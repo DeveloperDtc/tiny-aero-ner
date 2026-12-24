@@ -82,18 +82,24 @@ function parseTableDob(raw: string, refYear: number): { iso?: string; reasons: R
   if (!s) return { reasons: [] };
   const reasons: ReasonCode[] = [];
 
-  const mSep = s.match(/^(\d{1,4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{2,4})$/);
+  const mSep = s.match(/^(\d{1,4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{2,4}|2[kK]\d{0,2})$/);
   if (mSep) {
     let a = Number(mSep[1]);
     let b = Number(mSep[2]);
-    let c = Number(mSep[3]);
-    if (mSep[1].length === 4) {
-      return isValidCivilDate(a, b, c) ? { iso: formatCivilDate(a, b, c), reasons } : { reasons: ['INVALID_DOB'] };
-    }
-    if (mSep[3].length === 2) {
-      const cent = Math.floor(refYear / 100) * 100;
-      c = cent + c > refYear ? cent - 100 + c : cent + c;
-      reasons.push('TWO_DIGIT_YEAR');
+    let c = 0;
+    if (/^2[kK]\d{0,2}$/.test(mSep[3])) {
+      c = 2000 + (mSep[3].length > 2 ? Number(mSep[3].slice(2)) : 0);
+      if (c > refYear) return { reasons: ['DOB_OUT_OF_RANGE'] };
+    } else {
+      c = Number(mSep[3]);
+      if (mSep[1].length === 4) {
+        return isValidCivilDate(a, b, c) ? { iso: formatCivilDate(a, b, c), reasons } : { reasons: ['INVALID_DOB'] };
+      }
+      if (mSep[3].length === 2) {
+        const cent = Math.floor(refYear / 100) * 100;
+        c = cent + c > refYear ? cent - 100 + c : cent + c;
+        if (c >= 2000) reasons.push('TWO_DIGIT_YEAR');
+      }
     }
     if (a <= 12 && b > 12 && b <= 31) {
       const tmp = a; a = b; b = tmp;
@@ -110,7 +116,7 @@ function parseTableDob(raw: string, refYear: number): { iso?: string; reasons: R
     if (mGds[3].length === 2) {
       const cent = Math.floor(refYear / 100) * 100;
       y = cent + y > refYear ? cent - 100 + y : cent + y;
-      reasons.push('TWO_DIGIT_YEAR');
+      if (y >= 2000) reasons.push('TWO_DIGIT_YEAR');
     }
     return isValidCivilDate(y, mo, d) ? { iso: formatCivilDate(y, mo, d), reasons } : { reasons: ['INVALID_DOB'] };
   }

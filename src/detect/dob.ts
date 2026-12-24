@@ -60,6 +60,15 @@ function expandTwoDigitYear(yy: number, referenceYear: number): number {
   return candidate > referenceYear ? candidate - 100 : candidate;
 }
 
+/** Parses Vietnamese "2k" year shorthand: `2k`->2000, `2k1`->2001, `2k10`->2010 (bounded <= refYear). */
+function parseTwoKYear(raw: string, referenceYear: number): number | null {
+  const m = raw.match(/^2[kK](\d{0,2})$/);
+  if (!m) return null;
+  const suffix = m[1] ? Number(m[1]) : 0;
+  const y = 2000 + suffix;
+  return y <= referenceYear ? y : null;
+}
+
 function isDateSep(t: Token | undefined): boolean {
   return !!t && t.kind === 'punct' && (t.clean === '/' || t.clean === '-' || t.clean === '.');
 }
@@ -320,14 +329,14 @@ export function detectDates(
       isDateSep(tokens[i + 1]) &&
       tokens[i + 2].kind === 'digits' &&
       isDateSep(tokens[i + 3]) &&
-      tokens[i + 4].kind === 'digits' &&
+      (tokens[i + 4].kind === 'digits' || tokens[i + 4].kind === 'alnum') &&
       tokens[i + 1].clean === tokens[i + 3].clean
     ) {
       const a = t0.clean;
       const b = tokens[i + 2].clean;
       const c = tokens[i + 4].clean;
       // Avoid matching spaced phones/codes with dashes like 090-123-4567
-      if (a.length === 4 && b.length <= 2 && c.length <= 2) {
+      if (tokens[i + 4].kind === 'digits' && a.length === 4 && b.length <= 2 && c.length <= 2) {
         const y = Number(a);
         const m = Number(b);
         const d = Number(c);
@@ -335,14 +344,15 @@ export function detectDates(
         i += 4;
         continue;
       }
-      if (a.length <= 2 && b.length <= 2 && (c.length === 4 || c.length === 2)) {
+      const twoKY = tokens[i + 4].kind === 'alnum' ? parseTwoKYear(c, refYear) : null;
+      if (a.length <= 2 && b.length <= 2 && (twoKY !== null || (tokens[i + 4].kind === 'digits' && (c.length === 4 || c.length === 2)))) {
         const n1 = Number(a);
         const n2 = Number(b);
         const reasons: ReasonCode[] = [];
-        let y = Number(c);
-        if (c.length === 2) {
+        let y = twoKY !== null ? twoKY : Number(c);
+        if (twoKY === null && c.length === 2) {
           y = expandTwoDigitYear(y, refYear);
-          reasons.push('TWO_DIGIT_YEAR');
+          if (y >= 2000) reasons.push('TWO_DIGIT_YEAR');
         }
         let d = n1;
         let m = n2;
@@ -389,7 +399,7 @@ export function detectDates(
         let y = Number(gds[3]);
         if (gds[3].length === 2) {
           y = expandTwoDigitYear(y, refYear);
-          reasons.push('TWO_DIGIT_YEAR');
+          if (y >= 2000) reasons.push('TWO_DIGIT_YEAR');
         }
         results.push(classifyDateCandidate(tokens, raw, i, i + 1, y, m, d, reasons, todayIso));
         continue;
@@ -412,7 +422,7 @@ export function detectDates(
       let y = Number(tokens[i + 2].clean);
       if (tokens[i + 2].clean.length === 2) {
         y = expandTwoDigitYear(y, refYear);
-        reasons.push('TWO_DIGIT_YEAR');
+        if (y >= 2000) reasons.push('TWO_DIGIT_YEAR');
       }
       results.push(classifyDateCandidate(tokens, raw, i, i + 3, y, m, d, reasons, todayIso));
       i += 2;
@@ -440,11 +450,25 @@ export function detectDates(
       }
     }
 
-    // 7. Year-only with explicit DOB cue: "sn 1995", "nam sinh 1990"
+    // 7. Year-only with explicit DOB cue: "sn 1995", "nam sinh 1990", "sn 2k5"
     if (t0.kind === 'digits' && t0.clean.length === 4) {
       const y = Number(t0.clean);
       const cue = normalizeCueWindow(tokens, i);
       if (cue.isDobCue && y >= 1915 && y <= refYear) {
+        results.push({
+          kind: 'dob',
+          rawText: t0.raw,
+          span: [t0.start, t0.end],
+          tokenStart: i,
+          tokenEnd: i + 1,
+          hasCue: true,
+          confidence: 0.4,
+          reasons: ['INCOMPLETE_DOB_YEAR_ONLY'],
+        });
+      }
+    } else if (t0.kind === 'alnum' && parseTwoKYear(t0.clean, refYear) !== null) {
+      const cue = normalizeCueWindow(tokens, i);
+      if (cue.isDobCue) {
         results.push({
           kind: 'dob',
           rawText: t0.raw,

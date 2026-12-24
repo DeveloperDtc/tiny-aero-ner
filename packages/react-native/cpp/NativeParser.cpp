@@ -240,7 +240,7 @@ ParsedDate parseDateSpan(const std::string& rawSpan, const std::string& todayIso
       return out;
     }
     out.iso = iso;
-    if (twoDigit) out.reasons.push_back("TWO_DIGIT_YEAR");
+    if (twoDigit && y >= 2000) out.reasons.push_back("TWO_DIGIT_YEAR");
     return out;
   };
 
@@ -331,12 +331,12 @@ ParsedDate parseDateSpan(const std::string& rawSpan, const std::string& todayIso
     }
   }
 
-  // Numeric separated: YYYY-MM-DD / DD/MM/YYYY / DD-MM-YY / DD.MM.YYYY
+  // Numeric separated: YYYY-MM-DD / DD/MM/YYYY / DD-MM-YY / DD.MM.YYYY / DD/MM/2k5
   {
     std::vector<std::string> parts;
     std::string cur;
     for (char c : work) {
-      if (std::isdigit(static_cast<unsigned char>(c))) {
+      if (std::isdigit(static_cast<unsigned char>(c)) || c == 'k' || c == 'K') {
         cur.push_back(c);
       } else if (c == '/' || c == '-' || c == '.') {
         if (cur.empty()) { parts.clear(); break; }
@@ -349,30 +349,55 @@ ParsedDate parseDateSpan(const std::string& rawSpan, const std::string& todayIso
       }
     }
     if (!cur.empty()) parts.push_back(cur);
-    if (parts.size() == 3 && parts[0].size() <= 4 && parts[1].size() <= 2 &&
-        (parts[2].size() == 2 || parts[2].size() == 4)) {
-      int a = std::stoi(parts[0]);
-      int b = std::stoi(parts[1]);
-      int c = std::stoi(parts[2]);
-      if (parts[0].size() == 4) {
-        return finalize(a, b, c, false);
+    auto allDig = [](const std::string& x) {
+      return !x.empty() && std::all_of(x.begin(), x.end(), [](unsigned char ch) { return std::isdigit(ch); });
+    };
+    auto parseTwoK = [&](const std::string& x) -> int {
+      if (x.size() < 2 || x.size() > 4 || x[0] != '2' || (x[1] != 'k' && x[1] != 'K')) return -1;
+      for (size_t i = 2; i < x.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(x[i]))) return -1;
       }
-      const bool twoDigit = (parts[2].size() == 2);
-      if (twoDigit) {
-        const int cent = (refYear / 100) * 100;
-        const int cand2000 = cent + c;
-        if (cand2000 > refYear && cand2000 <= refYear + 15) {
-          res.notDob = true;
-          res.reasons.push_back("DOC_EXPIRED_OR_EXPIRY_CUE");
-          return res;
+      return 2000 + (x.size() > 2 ? std::stoi(x.substr(2)) : 0);
+    };
+    if (parts.size() == 3 && allDig(parts[0]) && allDig(parts[1]) &&
+        parts[0].size() <= 4 && parts[1].size() <= 2) {
+      const int twoKY = parseTwoK(parts[2]);
+      const bool validYearPart = (twoKY >= 0) || (allDig(parts[2]) && (parts[2].size() == 2 || parts[2].size() == 4));
+      if (validYearPart) {
+        int a = std::stoi(parts[0]);
+        int b = std::stoi(parts[1]);
+        int c = 0;
+        bool twoDigit = false;
+        if (twoKY >= 0) {
+          if (twoKY > refYear) {
+            res.notDob = true;
+            res.reasons.push_back("DOB_OUT_OF_RANGE");
+            return res;
+          }
+          c = twoKY;
+        } else {
+          if (parts[0].size() == 4) {
+            return finalize(a, b, std::stoi(parts[2]), false);
+          }
+          c = std::stoi(parts[2]);
+          twoDigit = (parts[2].size() == 2);
+          if (twoDigit) {
+            const int cent = (refYear / 100) * 100;
+            const int cand2000 = cent + c;
+            if (cand2000 > refYear && cand2000 <= refYear + 15) {
+              res.notDob = true;
+              res.reasons.push_back("DOC_EXPIRED_OR_EXPIRY_CUE");
+              return res;
+            }
+            c = (cand2000 > refYear) ? (cent - 100 + c) : cand2000;
+          }
         }
-        c = (cand2000 > refYear) ? (cent - 100 + c) : cand2000;
+        if (a <= 12 && b > 12 && b <= 31) {
+          std::swap(a, b);
+          res.reasons.push_back("AMBIGUOUS_DATE_ORDER");
+        }
+        return finalize(c, b, a, twoDigit);
       }
-      if (a <= 12 && b > 12 && b <= 31) {
-        std::swap(a, b);
-        res.reasons.push_back("AMBIGUOUS_DATE_ORDER");
-      }
-      return finalize(c, b, a, twoDigit);
     }
   }
 
