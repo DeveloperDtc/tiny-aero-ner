@@ -23,7 +23,7 @@ rawText (UTF-8/UTF-16, NFD or NFC)
 
 | Model Artifact | Size (INT8) | Params | Heads | SHA-256 |
 | --- | ---: | ---: | --- | --- |
-| `models/hiersepcnn-v2/model.pnr2` *(recommended)* | `529,188 B` (`516.8 KB`) | `472,946` | 4 (`BIO`, `Title`, `Link`, `DocType`) | `d24d107a...6bd0` |
+| `models/hiersepcnn-v2/model.pnr2` *(recommended, `v3.1`)* | `529,188 B` (`516.8 KB`) | `472,946` | 4 (`BIO`, `Title`, `Link`, `DocType`) | `8723985d...407a` |
 | `models/hiersepcnn-v1/model.pnr2` *(legacy)* | `135,924 B` (`132.7 KB`) | `107,423` | 3 (`BIO`, `Title`, `Link`) | `03b91cf3...f4aa` |
 
 ## Installation
@@ -82,10 +82,10 @@ import {
 
 When Nitro native bindings are not linked (e.g. unit tests or unlinked runtimes), `createNerRunner()` falls back to `PureTsRunner`, which accepts an optional `PureTsKernel`.
 
-## Verified Quality (`aab36a7`)
+## Verified Quality (`8db44fe` — `v3.1`)
 
-- **4-head parity (PyTorch INT8 ↔ C++20, 40 unseen `test_lno_lto` rows on v2):** BIO `1,832/1,832 (100.000%)`, Title `54/54 (100.000%, maxDiff 6.05e-07)`, Link `177/177 (100.000%, maxDiff 1.41e-06)`, DocType `53/53 (100.000%, maxDiff 1.59e-07)`.
-- **Memory & UB safety:** `clang++ -std=c++20 -O2 -fsanitize=address,undefined -Wall -Wextra -Werror` clean (0 warnings, 0 errors, 0 leaks); passed 3-round independent audit (0 P0, 0 P1).
+- **7-benchmark zero-heuristic evaluation (`1,040` msgs, `-O3` arm64):** `v3.1` improves `PEM` on 6/7 sets, lowers `FAR` on 7/7 sets, improves `Count` on 7/7 sets (`multi_msg_paste`: **`100.0%`**, `Ph = 0`, `Miss = 0`; `neon_vn_shorthand`: `FAR = 1.97%`, `Miss = 0`), cuts total phantoms **`252 → 138` (`-45%`)**, and reduces missed passengers **`15 → 13`**.
+- **Memory & UB safety:** `clang++ -std=c++20 -O2 -fsanitize=address,undefined -Wall -Wextra -Werror` clean (0 warnings, 0 errors, 0 leaks); engine foundation (`aab36a7`) verified at 100.000% 4-head parity and passed 3-round independent audit (0 P0, 0 P1).
 - **Native latency (`-O3` arm64, v2 `516.8 KB`):** `test_neon p50 = 2.72 ms`, `sealed_v1 p50 = 0.93 ms`, `sealed_v2 p50 = 1.24 ms`, `multi_msg_paste p50 = 6.41 ms`; JSI bridge overhead on iOS Simulator measured at `~0.14 ms`.
 
 > **Data caveat:** All benchmarks are currently synthetic / AI-authored (`0` consented real agency messages). Validate on real anonymized traffic and target low-end Android devices before shipping as the sole default.
