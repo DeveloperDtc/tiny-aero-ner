@@ -2,12 +2,14 @@
 
 Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100% offline, chi phí API bằng 0, bảo vệ PII ngay trên thiết bị**.
 
-- **Phiên bản & nhánh hiện hành:** **`main`** (model hiện hành **Track A `v3.1`** tại **`8db44fe`**, nền tảng C++20 `aab36a7`) gồm 3 phần trong cùng một monorepo:
-  1. **`packages/react-native/` (`@datacomvn/tiny-aero-ner`)** — Thư viện **React Native Nitro Module (C++20)** chạy end-to-end **Track A `v3.1`**: `rawText → Tokenizer.cpp → Chunker (≤ 512) → Pnr2Engine.cpp → NativeParser.cpp` qua một hàm duy nhất `parse(rawText, flightDate?, today?)`, **0 JS heuristic / 0 regex cue-word / 0 `tryParseGds`**.
-  2. **`models/`** — Artifact nhị phân `PNR2` INT8 dùng chung (web hoặc nền tảng khác lấy trực tiếp file trong `models/`):
+- **Phiên bản & nhánh hiện hành:** **`main`** (model hiện hành **Track A `v3.1`** tại **`8db44fe`**, nền tảng C++20 `aab36a7`) gồm 3 khu vực trong cùng monorepo (`packages/` có đúng **3 thư mục**: `react-native/`, `ocr/`, `example/`):
+  1. **`packages/react-native/` (`@datacomvn/tiny-aero-ner`)** — Gói chính gồm **React Native Nitro Module (C++20)** chạy end-to-end **Track A `v3.1`** (`parse(rawText, flightDate?, today?)`, **0 JS heuristic / 0 regex cue-word / 0 `tryParseGds`**) **và** bộ **import Excel `.xlsx` thuần TS (`fflate`) tích hợp trực tiếp** (`readPassengersFromXlsx`, không tách `/excel`). Subpath `@datacomvn/tiny-aero-ner/id-doc` chứa parser QR/MRZ thuần TS (OTA-safe) dùng kèm gói OCR.
+  2. **`packages/ocr/` (`@datacomvn/tiny-aero-ner-ocr`)** — Gói Nitro tuỳ chọn cho OCR/QR ảnh giấy tờ (Apple Vision / Android ML Kit **unbundled Play Services mặc định**), để ứng dụng chỉ dùng text + Excel không tốn `0 KB` ML Kit.
+  3. **`packages/example/` (`@datacomvn/tiny-aero-ner-example`)** — App mẫu bare React Native `0.89.1` độc lập, demo cả **2 package** (`Text NER`, `Excel`, `OCR / ID`, `Số liệu`).
+  4. **`models/`** — Artifact nhị phân `PNR2` INT8 dùng chung (web hoặc nền tảng khác lấy trực tiếp file trong `models/`):
      - **`models/hiersepcnn-v2/model.pnr2`** (`529,188 B` ≈ `516.8 KB` INT8, **472,946** params, 4 heads gồm `doc_type_head`, **Track A `v3.1`**, SHA-256 `8723985d...407a`).
      - **`models/hiersepcnn-v1/model.pnr2`** (`135,924 B` ≈ `132.7 KB` INT8, **107,423** params, 3 heads, giữ cho tương thích ngược & `PureTS`).
-  3. **`src/` + `neural/` + `training/` + `scripts/` + `data/`** — Nghiên cứu, `Rule v0.5` (`src/hybrid.ts`, mặc định an toàn `0 KB` model), `Dual-Track Guard` (`src/neural/disagreement.ts`), và pipeline huấn luyện/đánh giá/kiểm thử.
+  5. **`src/` + `neural/` + `training/` + `scripts/` + `data/`** — Nghiên cứu, `Rule v0.5` (`src/hybrid.ts`, mặc định an toàn `0 KB` model), `Dual-Track Guard` (`src/neural/disagreement.ts`), và pipeline huấn luyện/đánh giá/kiểm thử.
 - **Tình trạng kiểm chứng (`8db44fe`):** `58/58` tests PASS (8 suites, `TZ=UTC` & `TZ=America/New_York`) | `packages/react-native` `yarn typecheck && yarn lint && yarn prepare` 0 lỗi / 0 cảnh báo | **Tokenizer C++ ↔ TS `100.000%`** (`984/984 msgs`, `43,041` tokens, `132/132` VN NFD→NFC) | C++20 `ASan+UBSan -Wall -Wextra -Werror` sạch | Chạy thực tế trên iPhone 18 Pro Max Simulator (`0.14 ms` JSI overhead). *(4-head parity `100.000%` được xác minh trên nền `aab36a7`.)*
 - **Tình trạng repo ứng dụng LBA:** Workspace này hoàn toàn độc lập; **chưa chỉnh sửa bất kỳ file nào** trong repo ứng dụng LBA.
 
@@ -36,24 +38,29 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 
 ---
 
-## Lộ trình phát hành (`@datacomvn/tiny-aero-ner`)
+## Lộ trình phát hành & Chiến lược đóng gói
 
-| Phiên bản | Phạm vi |
+| Gói / Phiên bản | Phạm vi |
 |---|---|
-| **`v1` (`1.0.0`)** *(release npm hiện tại)* | Chỉ phục vụ **nhập nhanh thông tin hành khách** (tin nhắn Zalo/Messenger, paste gộp nhiều tin, bảng text, GDS/PNR). |
-| **`v1` mở rộng (`v1-extend`)** | Bổ sung tách **thông tin liên lạc** (tên, SĐT, email) và **thông tin xuất hóa đơn** (tên công ty, MST, địa chỉ, email hóa đơn). |
-| **`v2` (`2.x`)** | `v1` + **xử lý ảnh** (CCCD, hộ chiếu, hỗ trợ nhiều ảnh cùng lúc) và **import file Excel**. |
-| **`v2` mở rộng (`v2-extend`)** | Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn** cho luồng `v2`. |
+| **`@datacomvn/tiny-aero-ner` `1.x`** *(release npm `1.0.0`, trên nhánh hiện có `1.0.1`)* | **Text NER** (Zalo/Messenger, paste nhiều tin, bảng text, GDS/PNR) **+ import Excel `.xlsx` tích hợp trực tiếp** (`readPassengersFromXlsx` dùng `fflate`, **không tách `/excel`**). Subpath `/id-doc` giữ parser QR/MRZ thuần TS (OTA-safe). |
+| **`v1-extend`** *(model `.pnr2` hoán đổi trên `1.x`)* | Bổ sung tách **thông tin liên lạc** (tên, SĐT, email) và **thông tin xuất hóa đơn** (tên công ty, MST, địa chỉ, email hóa đơn) qua cùng `loadModel()` + `parse()`. |
+| **`@datacomvn/tiny-aero-ner-ocr`** *(companion tuỳ chọn trong `packages/ocr/`)* | **OCR & QR ảnh giấy tờ** (CCCD 2021, Thẻ Căn cước 2024, hộ chiếu VN & quốc tế, hỗ trợ chọn nhiều ảnh thư viện) bằng Apple Vision / Android ML Kit unbundled. **Tách gói riêng** để app chỉ dùng text/Excel tốn **`0 KB` ML Kit**. |
+| **`v2-extend`** *(model `.pnr2` hoán đổi trên `2.x`)* | Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn** cho luồng `v2`. |
 
-> **Chiến lược phân phối 1 thư viện, đổi model `.pnr2` linh hoạt:** Ứng dụng chỉ cần cài duy nhất một gói npm `@datacomvn/tiny-aero-ner@^1.0.0` (và sau này `^2.0.0` cho luồng ảnh/Excel), rồi nạp file model `.pnr2` tương ứng (`v1` chỉ hành khách hoặc `v1-extend` có thêm liên lạc + hóa đơn) qua cùng một API `loadModel()` + `parse()`. Cách này tránh hoàn toàn bẫy SemVer của nhãn prerelease như `^1.0.0-extend` (vì theo chuẩn SemVer `1.0.0-extend < 1.0.0`, dễ gây xung đột nâng cấp trên npm/yarn).
+> **Chiến lược phân phối:**
+> 1. **Gói chính (`@datacomvn/tiny-aero-ner`) luôn bao gồm sẵn Excel `.xlsx`**, không cần tách `/excel` hay cài thêm `xlsx@0.18.5`.
+> 2. **Tách riêng đúng 1 companion native (`@datacomvn/tiny-aero-ner-ocr`)** vì React Native autolinking kéo dependency native theo từng package.
+> 3. **Dùng 1 package chính + hoán đổi model `.pnr2`** (`passengers` vs `extended`) qua cùng `loadModel()` + `parse()` — tránh hoàn toàn bẫy SemVer của nhãn prerelease như `^1.0.0-extend` (`1.0.0-extend < 1.0.0`).
 
 ---
 
 ## Hệ thống Tài liệu
 
-### 1. Gói React Native Nitro C++20
-- [`packages/react-native/README.md`](packages/react-native/README.md) — Hướng dẫn cài đặt, API `parse()` / `loadModel()`, phân phối npm `@datacomvn/tiny-aero-ner`.
-- [`packages/react-native/example/README.md`](packages/react-native/example/README.md) — Chạy app mẫu bare React Native `0.89.1` với **15 presets** (không phụ thuộc Expo).
+### 1. Các gói trong `packages/` (3 thư mục)
+- [`AGENTS.md`](AGENTS.md) — **Quy tắc bắt buộc cho agent:** mỗi khi phát triển / sửa lỗi ở bản thường (`@datacomvn/tiny-aero-ner`) phải kiểm tra & cập nhật đồng bộ bản OCR (`@datacomvn/tiny-aero-ner-ocr`) và `packages/example/`.
+- [`packages/react-native/README.md`](packages/react-native/README.md) — Gói chính `@datacomvn/tiny-aero-ner` (**Text NER C++20 + Excel `.xlsx` tích hợp sẵn** + subpath `/id-doc`).
+- [`packages/ocr/README.md`](packages/ocr/README.md) — Gói tuỳ chọn `@datacomvn/tiny-aero-ner-ocr` (**OS-native Apple Vision / Android ML Kit unbundled**; dùng kèm `@datacomvn/tiny-aero-ner` qua `peerDependencies`).
+- [`packages/example/README.md`](packages/example/README.md) — App mẫu bare React Native `0.89.1` demo **cả 2 gói** (`Text NER`, `Excel`, `OCR / ID`, `Số liệu`).
 
 ### 2. Tài liệu Nghiên cứu — Senior AI Researcher Track ([docs/research/README.md](docs/research/README.md))
 - [01. Định nghĩa bài toán & Tổng quan nghiên cứu liên quan](docs/research/01-problem-formulation-and-related-work.md)
@@ -63,6 +70,7 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 - [05. Nhật ký Quyết định (ADR-001 → ADR-007) & Tiêu chí nâng cấp](docs/research/05-decision-log-and-escalation-criteria.md)
 - [06. Track B — Nghiên cứu AI-First (`HierSepCNN_CRF` v1 INT8, Iter 1–5)](docs/research/06-track-b-neural-hiersepcnn-crf.md)
 - [07. Track A v2 — End-to-End Nitro C++20 (`parse()`, 4-head `516.8 KB` INT8)](docs/research/07-track-a-end-to-end-nitro-v2.md)
+- [08. ADR-008 — v2 Lean: OCR Companion & Excel tích hợp](docs/research/08-v2-lean-ocr-excel-spec.md)
 
 ### 3. Hướng dẫn Lập trình viên — Developer Guide Track ([docs/dev-guide/README.md](docs/dev-guide/README.md))
 - [01. Tổng quan dễ hiểu (Tiếng Việt đời thường)](docs/dev-guide/01-overview-plain-vietnamese.md)
@@ -86,9 +94,12 @@ TZ=UTC npm test && TZ=America/New_York npm test                # 58/58 tests tr�
 npm run eval -- --set data/realistic/test_neon.jsonl --compare --slices
 npm run bench && npm run check:hermes
 
-# Thư viện @datacomvn/tiny-aero-ner & App Example bare RN (0.89.1)
+# Thư viện @datacomvn/tiny-aero-ner (Text NER + Excel)
 cd packages/react-native
 yarn install
-yarn typecheck && yarn lint && yarn prepare                    # nitrogen + ESM module + .d.ts
-yarn example bundle-install && yarn example pod && yarn example ios   # hoặc yarn example android
+yarn typecheck && yarn lint && yarn prepare && yarn test
+
+# App Example bare RN (0.89.1) demo cả 2 package (core + ocr)
+cd ../example
+bundle exec pod install --project-directory=ios && yarn ios    # hoặc yarn android
 ```

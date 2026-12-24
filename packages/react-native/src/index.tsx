@@ -2,7 +2,11 @@
  * `@datacomvn/tiny-aero-ner`
  *
  * Offline AI passenger extraction library for Vietnamese airline apps
- * (chat, multi-message pastes, Excel, and future batch CCCD/passport OCR).
+ * (chat, multi-message pastes, and `.xlsx` Excel import) — pure-TS + Nitro C++20.
+ *
+ * For optional on-device image OCR/QR (CCCD / Căn cước 2024 / passport),
+ * install the companion package `@datacomvn/tiny-aero-ner-ocr` so text-only
+ * and Excel-only apps pay 0 KB ML Kit overhead.
  *
  * ## Dual-Runtime, Single-Binary Architecture (`PNR2`)
  * Both runtimes consume the same `PNR2` INT8 binary (`v1` ~133 KB or `v2` ~517 KB):
@@ -23,6 +27,23 @@ import type { TinyAeroNer } from './TinyAeroNer.nitro';
 export { createNerRunner, getTinyAeroNerHybridObject, isNitroAvailable };
 export { NitroRunner, PureTsRunner };
 export { isValidPnr2Buffer, PACKAGE_VERSION, readPnr2HeaderMeta } from './pnr2';
+export {
+  decodeXlsxWorkbook,
+  excelSerialToIsoDate,
+  inferExcelColumns,
+  readPassengersFromXlsx,
+  XlsxReadError,
+} from './excel';
+export type {
+  ExcelColumnCandidate,
+  ExcelColumnMapping,
+  ExcelColumnRole,
+  ExcelPassengerRow,
+  ExcelReadOptions,
+  ExcelReadResult,
+  ExcelReasonCode,
+  ExcelSheetSummary,
+} from './excel';
 export type { TinyAeroNer } from './TinyAeroNer.nitro';
 export type {
   CreateNerRunnerOptions,

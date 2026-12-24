@@ -82,14 +82,16 @@ flowchart LR
 
 ## 3. Lộ trình sản phẩm & nghiên cứu đề xuất
 
-### Lộ trình phát hành `@datacomvn/tiny-aero-ner`
-- **`v1` (`1.0.0`) *(release npm hiện tại)*:** Chỉ phục vụ **nhập nhanh hành khách** (chat, paste nhiều tin, bảng text, GDS/PNR).
-- **`v1` mở rộng (`v1-extend`):** Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn**.
-- **`v2` (`2.x`):** `v1` + **xử lý ảnh** (CCCD, hộ chiếu, nhiều ảnh cùng lúc) và **import Excel**.
-- **`v2` mở rộng (`v2-extend`):** Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn** cho luồng `v2`.
-- **Chiến lược phân phối 1 gói npm + đổi model `.pnr2`:** Duy trì duy nhất `@datacomvn/tiny-aero-ner` (`^1.0.0` cho text, `^2.0.0` cho đa phương thức) và đổi khả năng trích xuất (`passengers` vs `extended`) bằng file nhị phân `.pnr2` qua cùng API `loadModel()` + `parse()`.
-  Tránh hoàn toàn bẫy SemVer của prerelease tag như `^1.0.0-extend` (vốn nhỏ hơn `1.0.0` theo chuẩn SemVer và gây lỗi phân giải phiên bản).
-  Kiểm tra metadata model trước khi nạp bằng `readPnr2HeaderMeta()` (không cần sửa runtime C++).
+### Lộ trình phát hành & Chiến lược đóng gói (`packages/`: `react-native/`, `ocr/`, `example/`)
+- **`@datacomvn/tiny-aero-ner` `1.x` *(release npm `1.0.0`, trên nhánh có `1.0.1`)*:** **Text NER** (chat, paste nhiều tin, bảng text, GDS/PNR) **+ import Excel `.xlsx` thuần TS (`fflate`) tích hợp trực tiếp** (`readPassengersFromXlsx`, **không tách `/excel`**). Subpath `/id-doc` giữ parser QR/MRZ thuần TS (OTA-safe).
+- **`v1-extend`** *(model `.pnr2` hoán đổi trên `1.x`)*: Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn**.
+- **`@datacomvn/tiny-aero-ner-ocr`** *(companion Nitro tuỳ chọn tại `packages/ocr/`, xem [ADR-008](08-v2-lean-ocr-excel-spec.md))*: **Xử lý ảnh CCCD/Căn cước 2024/hộ chiếu** (nhiều ảnh cùng lúc từ thư viện) bằng Apple Vision / Android ML Kit unbundled. Tách riêng để app chỉ dùng text/Excel tốn **`0 KB` ML Kit**.
+- **`v2-extend`** *(model `.pnr2` hoán đổi trên `2.x`)*: Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn** cho luồng `v2`.
+- **Chiến lược phân phối:**
+  - Gói chính `@datacomvn/tiny-aero-ner` luôn chứa sẵn cả text NER và `.xlsx` Excel import (tránh cài thêm `xlsx@0.18.5`).
+  - Duy trì 1 gói chính + đổi khả năng trích xuất (`passengers` vs `extended`) bằng file nhị phân `.pnr2` qua cùng API `loadModel()` + `parse()`, tránh bẫy SemVer của prerelease tag như `^1.0.0-extend` (`1.0.0-extend < 1.0.0`).
+  - Kiểm tra metadata model trước khi nạp bằng `readPnr2HeaderMeta()` (không cần sửa runtime C++).
+  - App mẫu thống nhất nằm tại `packages/example/` để demo cả 2 package (`Text NER`, `Excel`, `OCR / ID`, `Số liệu`).
 
 ### Ưu tiên nghiên cứu & kiểm định kỹ thuật (theo ROI)
 

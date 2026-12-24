@@ -47,10 +47,7 @@ android.iml
 
 # Cocoapods
 #
-example/ios/Pods
-
-# Ruby
-example/vendor/
+ios/Pods
 
 # node.js
 #

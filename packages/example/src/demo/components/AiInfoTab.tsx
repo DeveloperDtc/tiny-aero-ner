@@ -146,14 +146,23 @@ export function AiInfoTab() {
       </View>
 
       <View style={styles.infoCard}>
-        <Text style={styles.infoTitle}>Bước tiếp theo để lên Production</Text>
+        <Text style={styles.infoTitle}>Kiến trúc gói &amp; Bước tiếp theo</Text>
         <Text style={styles.infoText}>
-          • Toàn bộ luồng Nitro nằm gọn trong{' '}
-          <Text style={styles.mono}>@datacomvn/tiny-aero-ner</Text> với 1 hàm
-          duy nhất{' '}
-          <Text style={styles.mono}>parse(text, flightDate, today)</Text>; Web
-          có thể dùng trực tiếp{' '}
+          • <Text style={styles.mono}>@datacomvn/tiny-aero-ner</Text> (
+          <Text style={styles.mono}>packages/react-native/</Text>) gộp sẵn{' '}
+          <Text style={styles.bold}>Text NER C++20</Text> (
+          <Text style={styles.mono}>parse()</Text>) và{' '}
+          <Text style={styles.bold}>Excel .xlsx importer</Text> (
+          <Text style={styles.mono}>readPassengersFromXlsx()</Text>, pure-TS +{' '}
+          <Text style={styles.mono}>fflate</Text>, không cần tách{' '}
+          <Text style={styles.mono}>/excel</Text>); Web có thể dùng trực tiếp{' '}
           <Text style={styles.mono}>models/hiersepcnn-v2/model.pnr2</Text>.
+        </Text>
+        <Text style={styles.infoText}>
+          • <Text style={styles.mono}>@datacomvn/tiny-aero-ner-ocr</Text> (
+          <Text style={styles.mono}>packages/ocr/</Text>) là gói Nitro tuỳ chọn
+          dùng Apple Vision / Android ML Kit unbundled; logic parse QR/MRZ nằm ở{' '}
+          <Text style={styles.mono}>@datacomvn/tiny-aero-ner/id-doc</Text>.
         </Text>
         <Text style={styles.infoText}>
           • Các số liệu trên là benchmark tổng hợp / AI-authored (0 tin nhắn đại

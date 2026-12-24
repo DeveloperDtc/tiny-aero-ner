@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
-import type { LegacyPassenger } from '../../../../../../baseline/legacy-runner.ts';
-import type { ParseResult } from '../../../../../../src/types.ts';
+import type { LegacyPassenger } from '../../../../../baseline/legacy-runner.ts';
+import type { ParseResult } from '../../../../../src/types.ts';
 import { formatDocType, formatGender } from '../labels.ts';
 
 interface Props {

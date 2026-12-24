@@ -82,12 +82,22 @@ import {
 
 When Nitro native bindings are not linked (e.g. unit tests or unlinked runtimes), `createNerRunner()` falls back to `PureTsRunner`, which accepts an optional `PureTsKernel`.
 
-## Subpath Modules (`1.0.1` + Lean v2 Pure-TS)
+## Built-in Excel `.xlsx` Import & `/id-doc` Subpath
 
-In addition to the default C++20 text NER entrypoint, `@datacomvn/tiny-aero-ner` exports two **pure-TS, OTA-safe** subpath modules (zero `model.pnr2` calls, zero `xlsx@0.18.5` dependency):
+Excel import is **exported directly from `@datacomvn/tiny-aero-ner`** (no separate `/excel` subpath, zero `xlsx@0.18.5` dependency):
 
-- **`@datacomvn/tiny-aero-ner/id-doc`**: Vietnamese CCCD chip (2021) QR, Thẻ Căn cước (2024) QR (`>= 7` fields, ignores/never leaks extra fields), ICAO 9303 MRZ TD1/TD3 (`7/3/1` check digits, single-char OCR repair always marked `review`, mandatory OCR name cross-check), legacy 9-digit CMND rejection (`CMND_NO_LONGER_VALID`).
-- **`@datacomvn/tiny-aero-ner/excel`**: Pure-TS `.xlsx` passenger importer powered by `fflate` (`1900`/`1904` serial dates, Lotus leap-year bug fix, zip-bomb guards, contact-column denylisting, split `Họ | Đệm | Tên` / `First | Last` column joining, strict CCCD leading-zero cross-validation).
+```ts
+import { readPassengersFromXlsx } from '@datacomvn/tiny-aero-ner';
+
+const result = readPassengersFromXlsx(xlsxBytes, {
+  flightDate: '2026-08-20',
+  today: '2026-01-10',
+});
+```
+
+- Powered by `fflate` (~4 KB gzip): supports `sharedStrings`, `inlineStr`, `1900`/`1904` serial dates (incl. Lotus leap-year bug), zip-bomb guards, contact-column denylisting, split `Họ | Đệm | Tên` / `First | Last` column joining, `needs_mapping` fallback, and strict CCCD leading-zero cross-validation.
+
+The pure-TS, OTA-safe **`@datacomvn/tiny-aero-ner/id-doc`** subpath stays available for identity-document parsing (Vietnamese CCCD chip 2021 QR, Thẻ Căn cước 2024 QR `>= 7` fields, ICAO 9303 MRZ TD1/TD3 with `7/3/1` check digits + single-char repair always `review` + OCR name cross-check, and legacy 9-digit CMND rejection `CMND_NO_LONGER_VALID`).
 
 For on-device image OCR/QR (gallery single & multi-select), install the optional companion package **`@datacomvn/tiny-aero-ner-ocr`** (`packages/ocr/`), which uses OS-native Apple Vision / Android ML Kit (unbundled Play Services by default) so text-only and Excel-only apps pay **0 KB** ML Kit overhead.
 
@@ -108,21 +118,27 @@ yarn typecheck         # Strict TypeScript check
 yarn lint              # ESLint + Prettier check
 yarn prepare           # react-native-builder-bob (nitrogen + ESM module + .d.ts)
 
-# Vanilla bare React Native 0.89.1 example app (see example/README.md)
-yarn example bundle-install
-yarn example pod
-yarn example ios       # or: yarn example android
+# Standalone bare React Native 0.89.1 example app (demos both core + ocr)
+# See ../example/README.md
+cd ../example
+bundle exec pod install --project-directory=ios && yarn ios   # or: yarn android
 ```
 
-## Roadmap & Single-Package Swappable-Model Strategy
+## Roadmap & Packaging Strategy
 
-`@datacomvn/tiny-aero-ner` ships as **one clean npm package (`^1.0.0`)** with **swappable `.pnr2` model binaries** instead of fragile npm prerelease tags like `^1.0.0-extend` (which break standard SemVer resolution because `1.0.0-extend < 1.0.0` and lock users out of normal `^1.0.0` upgrades):
+`@datacomvn/tiny-aero-ner` ships as **one core package** (text NER + built-in `.xlsx` Excel import, **no `/excel` subpath**) with **swappable `.pnr2` model binaries** instead of fragile npm prerelease tags like `^1.0.0-extend` (which break standard SemVer resolution because `1.0.0-extend < 1.0.0`). On-device image OCR/QR lives in the single optional companion package **`@datacomvn/tiny-aero-ner-ocr`** (`packages/ocr/`), keeping ML Kit overhead at **`0 KB`** for apps that only need text + Excel.
 
-- **`1.x.x` (current release `v1.0.0`):** Text pipeline. Loads passenger-only `v1` `.pnr2` models today, and later loads `v1-extend` `.pnr2` models (adding contact + VAT invoice extraction) through the exact same `loadModel()` + `parse()` API.
-- **`2.x.x`:** Multimodal pipeline (text + batch CCCD/passport image OCR + Excel import), following the same swappable `.pnr2` pattern for `v2` vs `v2-extend`.
+- **`1.x.x` (published `1.0.0`; `1.0.1` on branch):** Text NER pipeline + built-in pure-TS `.xlsx` Excel import (`readPassengersFromXlsx`) + `/id-doc` pure-TS QR/MRZ parser. Loads passenger-only `v1` `.pnr2` models today, and later loads `v1-extend` `.pnr2` models (adding contact + VAT invoice extraction) through the exact same `loadModel()` + `parse()` API.
+- **`@datacomvn/tiny-aero-ner-ocr` (optional companion):** OS-native Apple Vision / Android ML Kit (unbundled by default) for CCCD/Căn cước/passport image OCR & QR, pairing with `@datacomvn/tiny-aero-ner/id-doc`.
+- **`v2-extend`:** Adds contact + VAT invoice extraction on top of the multimodal `v2` pipeline via swappable `.pnr2` binaries.
 
 ```ts
-import { loadModel, parse, readPnr2HeaderMeta } from '@datacomvn/tiny-aero-ner';
+import {
+  loadModel,
+  parse,
+  readPassengersFromXlsx,
+  readPnr2HeaderMeta,
+} from '@datacomvn/tiny-aero-ner';
 
 // Inspect header metadata before loading (passenger-only today, or future extended .pnr2)
 const meta = readPnr2HeaderMeta(modelBuffer);
@@ -132,13 +148,19 @@ const isExtended = meta?.variant === 'extended';
 if (!loadModel(modelBuffer)) throw new Error('Invalid PNR2 model buffer');
 const result = JSON.parse(parse(rawText, '2026-08-20'));
 console.log({ isExtended, passengers: result.passengers });
+
+// Excel import is built directly into @datacomvn/tiny-aero-ner (no /excel subpath)
+const excelResult = readPassengersFromXlsx(xlsxBytes, {
+  flightDate: '2026-08-20',
+});
+console.log(excelResult.passengers);
 ```
 
-| Release                                        | Scope                                                                                                                                           |
+| Package / Release                              | Scope                                                                                                                                           |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`v1` (`1.0.0`)** _(current npm release)_     | Quick passenger extraction from text (Zalo/Messenger chats, multi-message pastes, pasted tables, GDS/PNR).                                      |
+| **`@datacomvn/tiny-aero-ner` `1.x`**           | Quick passenger extraction from text (Zalo/Messenger, multi-message pastes, pasted tables, GDS/PNR) + **built-in `.xlsx` Excel import**.        |
 | **`v1-extend`** _(swappable `.pnr2` on `1.x`)_ | Add extraction for **contact details** (contact name, phone, email) and **VAT invoice details** (company name, tax ID, address, billing email). |
-| **`v2` (`2.x`)**                               | Everything in `v1` + **image OCR** (CCCD / passport, including multi-image batch import) and **Excel file import**.                             |
+| **`@datacomvn/tiny-aero-ner-ocr`** _(optional)_ | **Image OCR & QR** (CCCD 2021, Thẻ Căn cước 2024, passport; gallery single & multi-select) using OS-native Vision / ML Kit.                     |
 | **`v2-extend`** _(swappable `.pnr2` on `2.x`)_ | Add **contact details** and **VAT invoice details** extraction on top of the multimodal `v2` pipeline.                                          |
 
 ## Publishing (npm)

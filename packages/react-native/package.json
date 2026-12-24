@@ -1,7 +1,7 @@
 {
   "name": "@datacomvn/tiny-aero-ner",
   "version": "1.0.1",
-  "description": "Offline AI passenger extraction library for Vietnamese airline apps (chat, multi-message pastes, Excel, and future batch CCCD/passport OCR) — pure-TS + Nitro C++.",
+  "description": "Offline AI passenger extraction library for Vietnamese airline apps (chat, multi-message pastes, and built-in pure-TS .xlsx Excel import) — pure-TS + Nitro C++20.",
   "main": "./lib/module/index.js",
   "types": "./lib/typescript/src/index.d.ts",
   "exports": {
@@ -14,11 +14,6 @@
       "datacomvn-tiny-aero-ner-source": "./src/id-doc/index.ts",
       "types": "./lib/typescript/src/id-doc/index.d.ts",
       "default": "./lib/module/id-doc/index.js"
-    },
-    "./excel": {
-      "datacomvn-tiny-aero-ner-source": "./src/excel/index.ts",
-      "types": "./lib/typescript/src/excel/index.d.ts",
-      "default": "./lib/module/excel/index.js"
     },
     "./package.json": "./package.json"
   },
@@ -45,7 +40,7 @@
     "!**/.*"
   ],
   "scripts": {
-    "example": "yarn workspace @datacomvn/tiny-aero-ner-example",
+    "example": "yarn --cwd ../example",
     "clean": "del-cli lib",
     "prepare": "bob build",
     "nitrogen": "nitrogen",
@@ -106,9 +101,6 @@
     "react-native": "*",
     "react-native-nitro-modules": "^0.37.2"
   },
-  "workspaces": [
-    "example"
-  ],
   "packageManager": "yarn@4.18.1",
   "react-native-builder-bob": {
     "source": "src",

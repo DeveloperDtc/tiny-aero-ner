@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type React from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -16,11 +17,13 @@ import {
   isNitroAvailable,
   NitroRunner,
 } from '@datacomvn/tiny-aero-ner';
-import { processString as legacyProcessString } from '../../../../baseline/legacy-runner.ts';
-import { parsePassengers as parsePassengersHybrid } from '../../../../src/hybrid.ts';
-import type { ParseResult } from '../../../../src/types.ts';
+import { processString as legacyProcessString } from '../../../baseline/legacy-runner.ts';
+import { parsePassengers as parsePassengersHybrid } from '../../../src/hybrid.ts';
+import type { ParseResult } from '../../../src/types.ts';
 import { AiInfoTab } from './demo/components/AiInfoTab.tsx';
 import { CompareView } from './demo/components/CompareView.tsx';
+import { ExcelDemoTab } from './demo/components/ExcelDemoTab.tsx';
+import { OcrDemoTab } from './demo/components/OcrDemoTab.tsx';
 import { PassengerCard } from './demo/components/PassengerCard.tsx';
 import {
   formatDocType,
@@ -33,7 +36,7 @@ import {
   DEMO_PRESETS,
 } from './demo/presets.ts';
 
-type MainTab = 'demo' | 'info';
+type MainTab = 'demo' | 'excel' | 'ocr' | 'info';
 type EngineMode = 'compare' | 'neural' | 'hybrid' | 'legacy';
 type NeuralBackend = 'Nitro C++' | 'PureTS';
 
@@ -43,9 +46,9 @@ const nitroLinked = isNitroAvailable() && nitroInfo.kernelStatus === 'ready';
 
 // Lazy-load the 516.8 KB INT8 Track A v2 model (`models/hiersepcnn-v2/model.pnr2`)
 // ONLY when the user selects `neural` or `compare`. Zero JS parsing or heuristics in Nitro mode!
-let lazyNeuralMod: typeof import('../../../../src/neural/decode.ts') | null =
+let lazyNeuralMod: typeof import('../../../src/neural/decode.ts') | null =
   null;
-let lazyOpsMod: typeof import('../../../../src/neural/ops.ts') | null = null;
+let lazyOpsMod: typeof import('../../../src/neural/ops.ts') | null = null;
 let lazyV2Mod: typeof import('./model-v2.generated.ts') | null = null;
 let nitroLoadAttempted = false;
 let nitroModelReady = false;
@@ -61,7 +64,7 @@ function ensureNitroModelLoaded(): boolean {
   try {
     if (!lazyOpsMod) {
       lazyOpsMod =
-        require('../../../../src/neural/ops.ts') as typeof import('../../../../src/neural/ops.ts');
+        require('../../../src/neural/ops.ts') as typeof import('../../../src/neural/ops.ts');
     }
     if (!lazyV2Mod) {
       lazyV2Mod =
@@ -99,7 +102,7 @@ function runNeuralLazy(text: string): {
       if (!parsed.error) {
         return {
           res: parsed,
-          rawBytes: lazyV2Mod?.MODEL_V2_META.rawBytes ?? 529188,
+          rawBytes: lazyV2Mod?.MODEL_V2_RAW_BYTES ?? 529188,
           backend: 'Nitro C++',
           nativeMs: parsed.nativeMs,
         };
@@ -111,7 +114,7 @@ function runNeuralLazy(text: string): {
 
   if (!lazyNeuralMod) {
     lazyNeuralMod =
-      require('../../../../src/neural/decode.ts') as typeof import('../../../../src/neural/decode.ts');
+      require('../../../src/neural/decode.ts') as typeof import('../../../src/neural/decode.ts');
   }
   return {
     res: lazyNeuralMod.parsePassengersNeural(text, {
@@ -134,9 +137,9 @@ function foldLegacyInput(raw: string): string {
 }
 
 function nowMs(): number {
-  return typeof performance !== 'undefined' && performance.now
-    ? performance.now()
-    : Date.now();
+  const perf = (globalThis as { performance?: { now?: () => number } })
+    .performance;
+  return perf?.now ? perf.now() : Date.now();
 }
 
 export default function App() {
@@ -157,7 +160,7 @@ function AppContent() {
   const [debouncedText, setDebouncedText] = useState<string>(
     DEMO_PRESETS[1].text
   );
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const handleTabChange = (nextTab: MainTab) => {
     setTab(nextTab);
@@ -210,40 +213,40 @@ function AppContent() {
       >
         {/* Header */}
         <View style={styles.header}>
-          <View style={styles.flex}>
+          <View style={styles.headerText}>
             <Text style={styles.appTitle}>Tiny Aero NER</Text>
             <Text style={styles.appSubtitle}>
-              Offline · Neural ~517 KB INT8 · Engine:{' '}
-              {nitroLinked ? 'Nitro C++ (end-to-end)' : 'PureTS fallback'}
+              Core (Text + Excel) &amp; OCR Companion ·{' '}
+              {nitroLinked ? 'Nitro C++' : 'PureTS fallback'}
             </Text>
           </View>
           <View style={styles.topTabs}>
-            <Pressable
-              onPress={() => handleTabChange('demo')}
-              style={[styles.topTab, tab === 'demo' && styles.topTabActive]}
-            >
-              <Text
-                style={[
-                  styles.topTabText,
-                  tab === 'demo' && styles.topTabTextActive,
-                ]}
-              >
-                Thử nghiệm
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => handleTabChange('info')}
-              style={[styles.topTab, tab === 'info' && styles.topTabActive]}
-            >
-              <Text
-                style={[
-                  styles.topTabText,
-                  tab === 'info' && styles.topTabTextActive,
-                ]}
-              >
-                AI & Đo đạc
-              </Text>
-            </Pressable>
+            {(
+              [
+                ['demo', 'Text NER'],
+                ['excel', 'Excel'],
+                ['ocr', 'OCR / ID'],
+                ['info', 'Số liệu'],
+              ] as const
+            ).map(([key, label]) => {
+              const active = tab === key;
+              return (
+                <Pressable
+                  key={key}
+                  onPress={() => handleTabChange(key)}
+                  style={[styles.topTab, active && styles.topTabActive]}
+                >
+                  <Text
+                    style={[
+                      styles.topTabText,
+                      active && styles.topTabTextActive,
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         </View>
 
@@ -255,6 +258,10 @@ function AppContent() {
         >
           {tab === 'info' ? (
             <AiInfoTab />
+          ) : tab === 'excel' ? (
+            <ExcelDemoTab />
+          ) : tab === 'ocr' ? (
+            <OcrDemoTab />
           ) : (
             <>
               {/* Presets */}
@@ -497,15 +504,13 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#F8FAFC' },
   header: {
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 10,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#E4E7EC',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
     gap: 8,
   },
+  headerText: { gap: 1 },
   appTitle: { fontSize: 18, fontWeight: '800', color: '#0B4A6F' },
   appSubtitle: { fontSize: 11, color: '#667085', marginTop: 1 },
   topTabs: {
@@ -513,8 +518,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#F2F4F7',
     borderRadius: 10,
     padding: 3,
+    gap: 2,
   },
-  topTab: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
+  topTab: {
+    flex: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
   topTabActive: { backgroundColor: '#FFFFFF' },
   topTabText: { fontSize: 12, fontWeight: '600', color: '#475467' },
   topTabTextActive: { color: '#0B4A6F', fontWeight: '700' },

@@ -14,6 +14,8 @@
     "build:ios": "react-native build-ios --mode Debug"
   },
   "dependencies": {
+    "@datacomvn/tiny-aero-ner": "file:../react-native",
+    "@datacomvn/tiny-aero-ner-ocr": "file:../ocr",
     "react": "19.3.0",
     "react-native": "0.89.1",
     "react-native-nitro-modules": "^0.37.2",

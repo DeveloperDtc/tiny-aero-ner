@@ -1,10 +1,39 @@
+import { registerHooks } from 'node:module';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { strToU8, zipSync } from 'fflate';
-import {
-  excelSerialToIsoDate,
-  readPassengersFromXlsx,
-} from '../lib/module/excel/index.js';
+
+// React Native resolves `./nitro` -> `nitro.native.ts` / `nitro.ts` and
+// directory imports -> `index.ts`; Node ESM needs explicit `.js` suffixes.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (
+      context.parentURL?.endsWith('/lib/module/index.js') &&
+      (specifier === './nitro' ||
+        specifier === './runners' ||
+        specifier === './pnr2')
+    ) {
+      return nextResolve(`${specifier}.js`, context);
+    }
+    if (
+      context.parentURL?.endsWith('/lib/module/index.js') &&
+      specifier === './excel'
+    ) {
+      return nextResolve('./excel/index.js', context);
+    }
+    if (
+      context.parentURL?.endsWith('/lib/module/runners.js') &&
+      specifier === './nitro'
+    ) {
+      return nextResolve('./nitro.js', context);
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const { excelSerialToIsoDate, readPassengersFromXlsx } = await import(
+  '../lib/module/index.js'
+);
 
 const OPTS = { flightDate: '2026-08-20', today: '2026-01-10' };
 

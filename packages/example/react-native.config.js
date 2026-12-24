@@ -1,5 +1,6 @@
 const path = require('path');
-const pkg = require('../package.json');
+const corePkg = require('../react-native/package.json');
+const ocrPkg = require('../ocr/package.json');
 
 module.exports = {
   project: {
@@ -8,11 +9,18 @@ module.exports = {
     },
   },
   dependencies: {
-    [pkg.name]: {
-      root: path.join(__dirname, '..'),
+    [corePkg.name]: {
+      root: path.resolve(__dirname, '../react-native'),
       platforms: {
         // Codegen script incorrectly fails without this
         // So we explicitly specify the platforms with empty object
+        ios: {},
+        android: {},
+      },
+    },
+    [ocrPkg.name]: {
+      root: path.resolve(__dirname, '../ocr'),
+      platforms: {
         ios: {},
         android: {},
       },

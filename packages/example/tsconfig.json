@@ -1,0 +1,16 @@
+{
+  "extends": "../react-native/tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "allowImportingTsExtensions": true,
+    "noUncheckedIndexedAccess": false,
+    "paths": {
+      "@datacomvn/tiny-aero-ner": ["../react-native/src/index"],
+      "@datacomvn/tiny-aero-ner/id-doc": ["../react-native/src/id-doc/index"],
+      "@datacomvn/tiny-aero-ner-ocr": ["../ocr/src/index"],
+      "react-native-nitro-modules": ["./node_modules/react-native-nitro-modules"]
+    }
+  },
+  "include": ["src/**/*", "index.js"],
+  "exclude": ["node_modules"]
+}

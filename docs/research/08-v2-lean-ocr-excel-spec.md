@@ -1,6 +1,10 @@
 # ADR-008: v2 Lean Architecture — ID Document OCR & Excel Import
 
-> **Status:** Consensus signed off (`claude-opus-5-6` + `gemini-4-neon`, Round 2) and implemented locally in `packages/react-native` (`v1.0.1` + `/id-doc` + `/excel`) and `packages/ocr` (`@datacomvn/tiny-aero-ner-ocr@0.1.0`).
+> **Status:** Consensus signed off (`claude-opus-5-6` + `gemini-4-neon`, Round 2) and implemented locally across the 3 folders in `packages/`:
+> - `packages/react-native/` — `@datacomvn/tiny-aero-ner` (`v1.0.1` text NER C++20 + **built-in `.xlsx` Excel import**, no `/excel` subpath, plus `/id-doc` pure-TS QR/MRZ parser).
+> - `packages/ocr/` — `@datacomvn/tiny-aero-ner-ocr@0.1.0` (optional OS-native OCR/QR Nitro companion).
+> - `packages/example/` — `@datacomvn/tiny-aero-ner-example` (standalone bare RN `0.89.1` demoing both packages).
+>
 > **Pre-publish gate:** Physical iOS/Android verification on consented real cards (CCCD 2021, Thẻ Căn cước 2024 incl. <14y, VN & intl passports) with `0` silently wrong `accepted` fields.
 
 ## 1. Scope & Non-Goals
@@ -18,7 +22,7 @@
 
 | Area | Decision | Key Reason |
 |---|---|---|
-| **Packaging** | Separate `@datacomvn/tiny-aero-ner-ocr` Nitro package; pure-TS subpaths `/id-doc` & `/excel` in core | Text/Excel-only apps pay **0 KB** ML Kit; parsers stay 100% OTA-hotfixable |
+| **Packaging** | Separate `@datacomvn/tiny-aero-ner-ocr` Nitro package (`packages/ocr/`); pure-TS Excel merged directly into `@datacomvn/tiny-aero-ner` root export (no `/excel` subpath); `/id-doc` subpath kept for OCR companion decoupling; unified demo in `packages/example/` | Text/Excel-only apps pay **0 KB** ML Kit; single core install covers text + Excel; parsers stay 100% OTA-hotfixable |
 | **Android ML Kit** | Unbundled Play Services default (`~0.26 MB` OCR + `~0.2 MB` QR), opt-in bundled Gradle flag `tinyAeroNerOcrBundled=true` | Tiny APK for GMS devices; checks `ModuleInstallClient` → `MODEL_NOT_READY` |
 | **QR Parser** | Positional `|` split (no `.filter(Boolean)`), accepts `>= 7` fields, ignores/never leaks fields `7+` | Căn cước 2024 (Thông tư 16/2024) may include >7 fields |
 | **MRZ Parser** | ICAO 9303 TD1/TD3 `7/3/1` check digits; max 1-char repair (`O↔0`, `I↔1`, `B↔8`, `S↔5`, `Z↔2`) **always `review`**; **cross-check name vs printed OCR** | `G↔6` is mod-10 invisible; TD3 names & TD1 composite lack name protection |

@@ -4,10 +4,12 @@
 
 ```text
 /Users/datacom/Desktop/PassengerNER
-├── packages/react-native/      # Thư viện @datacomvn/tiny-aero-ner (Nitro C++20 end-to-end)
-│   ├── cpp/                    # Tokenizer.cpp, Pnr2Engine.cpp, NativeParser.cpp, HybridTinyAeroNer.cpp
-│   ├── src/                    # TinyAeroNer.nitro.ts, NitroRunner, PureTsRunner, types
-│   └── example/                # App mẫu bare React Native 0.89.1 (15 presets, 0 Expo, 0 nhắc LBA)
+├── packages/                   # 3 thư mục rõ ràng: gói chính, companion OCR, app demo
+│   ├── react-native/           # @datacomvn/tiny-aero-ner (Nitro C++20 + Excel tích hợp + /id-doc)
+│   │   ├── cpp/                # Tokenizer.cpp, Pnr2Engine.cpp, NativeParser.cpp, HybridTinyAeroNer.cpp
+│   │   └── src/                # TinyAeroNer.nitro.ts, NitroRunner, PureTsRunner, excel/, id-doc/
+│   ├── ocr/                    # @datacomvn/tiny-aero-ner-ocr (Apple Vision / Android ML Kit unbundled)
+│   └── example/                # App mẫu bare RN 0.89.1 demo cả 2 package (Text NER, Excel, OCR / ID)
 ├── models/                     # Artifact PNR2 INT8 dùng chung (web & mobile)
 │   ├── hiersepcnn-v2/          # Track A v2 (516.8 KB, 472,946 params, 4 heads, khuyến nghị)
 │   └── hiersepcnn-v1/          # Track B v1 (132.7 KB, 107,423 params, 3 heads, tương thích ngược)
@@ -27,7 +29,7 @@
 
 - **Node.js `>= 22.18` / `24.x`** (native TypeScript type stripping `erasableSyntaxOnly`).
 - **npm** (root) và **Yarn 4** (`packages/react-native/` — đã bundle sẵn qua `.yarnrc.yml`).
-- **Xcode + CocoaPods** (iOS) hoặc **Android SDK + NDK** (Android) để build `packages/react-native/example/`.
+- **Xcode + CocoaPods** (iOS) hoặc **Android SDK + NDK** (Android) để build `packages/example/`.
 - **`uv` / Python `3.12`** (chỉ cần khi huấn luyện lại mô hình trong `neural/` hoặc `training/`).
 
 ---
@@ -55,30 +57,31 @@ npm run check:hermes
 
 ## 4. Hướng dẫn chạy App Example (bare React Native `0.89.1` + Nitro C++20)
 
-App mẫu nằm tại [`packages/react-native/example/`](../../packages/react-native/example/), dùng template bare React Native thuần (không Expo) để chạy trực tiếp **Nitro C++20 `parse()`** với model **`models/hiersepcnn-v2/model.pnr2` (`516.8 KB` INT8)**.
+App mẫu nằm tại [`packages/example/`](../../packages/example/), dùng template bare React Native thuần (không Expo) để demo **cả 2 package**: `@datacomvn/tiny-aero-ner` (**Nitro C++20 `parse()`** + **Excel `.xlsx` tích hợp sẵn**) và `@datacomvn/tiny-aero-ner-ocr` (**OCR / ID-Doc QR & MRZ**).
 
 ```bash
-cd /Users/datacom/Desktop/PassengerNER/packages/react-native
-yarn install
+# 1. Build 2 package (từ thư mục gốc PassengerNER)
+cd /Users/datacom/Desktop/PassengerNER/packages/react-native && yarn prepare
+cd /Users/datacom/Desktop/PassengerNER/packages/ocr && npx tsc -p tsconfig.build.json
 
-# iOS (CocoaPods)
-yarn example bundle-install
-yarn example pod
-yarn example ios
-
-# Android
-yarn example android
+# 2. Chạy app mẫu
+cd /Users/datacom/Desktop/PassengerNER/packages/example
+bundle exec pod install --project-directory=ios && yarn ios   # iOS
+# hoặc:
+yarn android                                                  # Android
 ```
 
-Xem chi tiết thêm tại [`packages/react-native/example/README.md`](../../packages/react-native/example/README.md).
+Xem chi tiết thêm tại [`packages/example/README.md`](../../packages/example/README.md).
 
 ### Các tab trong App Example
-- **`So sánh` / `Neural AI` / `Rule v0.5` / `Legacy`:** Chọn preset hoặc dán tin nhắn tùy ý, xem badge xanh (`accepted`) / vàng (`review`) / trống (`missing`) và độ trễ thực tế (`Nitro C++` vs `PureTS` fallback).
-- **`AI & Đo đạc` (`AiInfoTab`):** Tóm tắt kết quả Track A v2, 4-head parity, overhead JSI, và cảnh báo trung thực về dữ liệu giả lập.
+- **`Text NER`:** 4 chế độ (`Rule v0.5`, `Neural AI`, `Legacy cũ`, `So sánh`) + 15 preset tin nhắn, hiển thị badge xanh (`accepted`) / vàng (`review`) / trống (`missing`) và độ trễ thực tế.
+- **`Excel`:** Demo `readPassengersFromXlsx` import trực tiếp từ `@datacomvn/tiny-aero-ner` (không tách `/excel`).
+- **`OCR / ID`:** Demo trạng thái native + `scanDocument(uri)` của `@datacomvn/tiny-aero-ner-ocr` và các mẫu QR/MRZ thuần TS (`/id-doc`).
+- **`Số liệu` (`AiInfoTab`):** Tóm tắt kết quả Track A v2, 4-head parity, overhead JSI, kiến trúc 2 gói, và cảnh báo trung thực về dữ liệu giả lập.
 
 ---
 
-## 5. Danh sách đầy đủ 15 Preset (`packages/react-native/example/src/demo/presets.ts`)
+## 5. Danh sách đầy đủ 15 Preset (`packages/example/src/demo/presets.ts`)
 
 Ngày bay mặc định trong example: `flightDate = '2026-06-15'`, `today = '2026-01-10'`.
 

@@ -1,4 +1,4 @@
-import type { ReasonCode } from '../../../../../src/types.ts';
+import type { ReasonCode } from '../../../../src/types.ts';
 
 export const REASON_LABELS: Record<ReasonCode, string> = {
   ASSIGNMENT_AMBIGUOUS: 'Không chắc thông tin này thuộc hành khách nào',

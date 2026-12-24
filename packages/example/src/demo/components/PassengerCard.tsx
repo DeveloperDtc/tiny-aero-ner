@@ -3,7 +3,7 @@ import type {
   FieldResult,
   PassengerResult,
   Status,
-} from '../../../../../../src/types.ts';
+} from '../../../../../src/types.ts';
 import {
   formatDocType,
   formatGender,

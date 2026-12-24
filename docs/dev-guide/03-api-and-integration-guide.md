@@ -173,4 +173,16 @@ Chi tiết dòng code cụ thể nằm tại [docs/app-integration-notes.md](../
 
 ---
 
+## 6. Import Excel & Quét ảnh giấy tờ (`@datacomvn/tiny-aero-ner` & `-ocr`)
+
+- **Import Excel (`.xlsx`) tích hợp sẵn trong gói chính `@datacomvn/tiny-aero-ner`** (không tách `/excel`, không dùng `xlsx@0.18.5`):
+  ```ts
+  import { readPassengersFromXlsx } from '@datacomvn/tiny-aero-ner';
+
+  const res = readPassengersFromXlsx(xlsxBytes, { flightDate: '2026-08-20' });
+  ```
+- **Quét ảnh CCCD / Thẻ Căn cước 2024 / Hộ chiếu (tuỳ chọn):** cài thêm **`@datacomvn/tiny-aero-ner-ocr`** (`packages/ocr/`, dùng Apple Vision / Android ML Kit unbundled; logic parse QR/MRZ ở `@datacomvn/tiny-aero-ner/id-doc`). Xem chi tiết tại [ADR-008](../research/08-v2-lean-ocr-excel-spec.md) và app mẫu [`packages/example/`](../../packages/example/README.md).
+
+---
+
 **Đọc tiếp:** [04. Hướng dẫn Mở rộng Luật & Huấn luyện lại CRF](04-how-to-extend-and-retrain.md)
