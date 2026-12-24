@@ -1,6 +1,6 @@
 # 04. Thực nghiệm, Benchmark & Phân tích Lỗi
 
-Tài liệu này là **nguồn sự thật duy nhất (single source of truth)** cho toàn bộ số liệu thực nghiệm tại commit **`3cfc7bf` (`v0.4`)**, đồng thời phân tách minh bạch với các số liệu lịch sử trước khi bật phantom passenger scoring.
+Tài liệu này là **bản lưu chuẩn lịch sử** cho toàn bộ số liệu thực nghiệm tại commit **`3cfc7bf` (`v0.4`)**, đồng thời phân tách minh bạch với các số liệu trước khi bật phantom passenger scoring. Số liệu mới nhất cho Track B (`v1`) và Track A (`v2`, Nitro C++20 `aab36a7`) xem tại [06-track-b-neural-hiersepcnn-crf.md](06-track-b-neural-hiersepcnn-crf.md) và [07-track-a-end-to-end-nitro-v2.md](07-track-a-end-to-end-nitro-v2.md).
 
 ---
 
@@ -112,7 +112,7 @@ Môi trường: **Node `v24.12.0` (`arm64`, Apple M2)**, 200 vòng lặp sau 20 
 - **Unit & Regression Tests:** `TZ=UTC npm test && TZ=America/New_York npm test` → **45 / 45 PASS** (trên cả 2 múi giờ).
 - **TS vs Python Int8 CRF Parity:** **`99.602%` (`3,507 / 3,521` tokens)**.
 - **Biên dịch Hermes (`scripts/check-hermes.sh`):** **19 / 19 JS modules** biên dịch bằng `hermesc` của LBA (read-only) với **0 lỗi**.
-- **Demo Expo Export (`demo/`, SDK 58):** 630 modules đóng gói thành `1.8 MB` `.hbc`, **0 lỗi**.
+- **Demo Expo lịch sử (SDK 58, đã thay bằng `packages/react-native/example/` bare RN `0.89.1`):** 630 modules đóng gói thành `1.8 MB` `.hbc`, **0 lỗi**.
 
 ---
 

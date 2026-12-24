@@ -62,11 +62,12 @@ export class NitroRunner implements NerRunner {
 }
 
 /**
- * Pure-TypeScript runner for **Expo Go, Web, Node, and RevoPush JS-only OTA**
- * environments where native Nitro C++ bindings are not linked.
+ * JS/TS fallback runner for environments where native Nitro C++ bindings are
+ * not linked (e.g. tests or unlinked runtimes). For web apps, consume
+ * `models/hiersepcnn-v2/model.pnr2` directly instead of this RN package.
  *
  * Architecture:
- * - Consumes the same `PNR2` INT8 binary as {@link NitroRunner}.
+ * - Accepts the same `PNR2` INT8 binary as {@link NitroRunner}.
  * - Accepts an optional {@link PureTsKernel} implementation (e.g. wired to
  *   `src/neural/`). Without one, it validates and caches the `PNR2` buffer and
  *   returns a structured stub response matching `NitroRunner`'s schema.
@@ -140,11 +141,11 @@ export class PureTsRunner implements NerRunner {
 }
 
 /**
- * Creates the best available {@link NerRunner} for the current platform:
+ * Creates the best available {@link NerRunner} for the current runtime:
  * - React Native iOS / Android with Nitro linked → {@link NitroRunner} (C++20)
- * - Expo Go / Web / Node (or `preferNitro: false`) → {@link PureTsRunner} (pure TS)
+ * - Unlinked runtime / test (or `preferNitro: false`) → {@link PureTsRunner}
  *
- * Both runners accept the exact same `model.pnr2` INT8 `ArrayBuffer`.
+ * Both runners accept the same `model.pnr2` INT8 `ArrayBuffer`.
  */
 export function createNerRunner(options?: CreateNerRunnerOptions): NerRunner {
   const preferNitro = options?.preferNitro ?? true;

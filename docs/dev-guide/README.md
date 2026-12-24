@@ -7,13 +7,13 @@ Bộ tài liệu này dành cho kỹ sư ứng dụng (React Native / TypeScript
 1. **[01-overview-plain-vietnamese.md](01-overview-plain-vietnamese.md)**
    Giải thích bằng ngôn ngữ đời thường: PassengerNER giải quyết nỗi đau nào của LBA, tại sao "AI mà chạy bằng TypeScript thuần được", so sánh 4 phương án, sơ đồ luồng xử lý và bảng điểm hiện tại (`v0.4`).
 2. **[02-quickstart-and-demo.md](02-quickstart-and-demo.md)**
-   Bản đồ thư mục dự án, lệnh chạy test / benchmark / kiểm tra Hermes hằng ngày, hướng dẫn mở app demo Expo SDK 58 và danh sách đầy đủ **13 preset** có sẵn.
+   Bản đồ thư mục dự án, lệnh chạy test / benchmark / kiểm tra Hermes hằng ngày, hướng dẫn mở app mẫu **bare React Native `0.89.1`** (`packages/react-native/example/`) và danh sách đầy đủ **15 preset** có sẵn.
 3. **[03-api-and-integration-guide.md](03-api-and-integration-guide.md)**
    Cách gọi `parsePassengers(text, opts)` kèm ví dụ copy-paste chạy ngay, giải thích 3 trạng thái `accepted` / `review` / `missing`, bảng mã lý do `ReasonCode`, cách dùng adapter LBA (`processString`), và checklist bắt buộc sửa bên app LBA trước khi ghép.
 4. **[04-how-to-extend-and-retrain.md](04-how-to-extend-and-retrain.md)**
    Hướng dẫn từng bước thêm luật tên/danh xưng/bảng/GDS, quy trình huấn luyện lại CRF không lệch đặc trưng (zero train/serve skew), và danh sách các "cạm bẫy thật" cần tránh.
 5. **[05-track-b-neural-ai-guide.md](05-track-b-neural-ai-guide.md)**
-   Giải thích dễ hiểu về **Track B Neural AI (`HierSepCNN_CRF`, `132.7 KB` INT8)**: vì sao làm AI-first, quá trình Iter 1 → Iter 3, 3 cách gọi code (`hybrid` / `neural` / `applyDisagreementGuard`), và cách thử ngay trong Demo Expo.
+   Giải thích dễ hiểu về **Neural AI** trong dự án: **Track B Pure-TS (`v1`, `132.7 KB`)**, **Dual-Track Guard**, và **Track A v2 End-to-End Nitro C++20 (`parse()`, `516.8 KB` INT8, 0 JS heuristics)**.
 
 ## Liên kết liên quan
 

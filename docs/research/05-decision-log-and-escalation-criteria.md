@@ -46,6 +46,15 @@
   - Hiệu năng Node JIT sau bỏ tính thừa padding CharCNN: `p50 = 9.58 ms`, `p95 = 17.49 ms`; danh sách 200 khách: `622 ms`.
 - **Vì sao chưa bật mặc định:** Cả 3 tập vẫn là dữ liệu giả lập (95% bootstrap CI của `PEM diff` vẫn cắt qua `0`) và chưa đo release **Hermes trên máy Android yếu thật**. Xem chi tiết đầy đủ tại [06-track-b-neural-hiersepcnn-crf.md](06-track-b-neural-hiersepcnn-crf.md).
 
+### ADR-007: Track A v2 End-to-End Nitro C++20 (`parse()`, Dynamic `PNR2` v2, Zero JS Heuristics)
+- **Trạng thái:** Đang hoạt động tại **`aab36a7`** (`packages/react-native/`, `models/hiersepcnn-v2/model.pnr2`).
+- **Quyết định:** Đóng gói toàn bộ đường ống suy luận **zero-dependency C++20** trong Nitro Module `TinyAeroNer` (`@datacomvn/tiny-aero-ner`): `rawText → Tokenizer.cpp → Chunker (≤ 512) → Pnr2Engine.cpp (dynamic config, 4 heads gồm doc_type_head) → NativeParser.cpp (1-to-1 greedy Biaffine + CHỈ xác thực toán học lịch/CCCD/tuổi)` qua một hàm duy nhất `parse(rawText, flightDate?, today?)`. Loại bỏ hoàn toàn regex cue-word, `tryParseGds`, và hack `sameLine` ở runtime native. Phạm vi gói npm chỉ nhắm **React Native** (web dùng trực tiếp file trong `models/`).
+- **Bằng chứng định lượng (`aab36a7`):**
+  - **4-head parity PyTorch INT8 ↔ C++20:** `100.000%` (BIO `1,832/1,832`, Title `54/54`, Link `177/177`, DocType `53/53`); **Tokenizer C++ ↔ TS:** `984/984` tin (`43,041` tokens, `132/132` VN NFD→NFC).
+  - **Zero-heuristic 6-benchmark (`v2` `516.8 KB` vs `v1` `132.7 KB`):** `v2` tăng `PEM` 5/6 bộ (`test_neon`: `68.1 → 73.8%`, `sealed_v1`: `49.6 → 56.3%`, `sealed_v2`: `54.7 → 67.3%`, `multi_msg_paste`: `57.1 → 75.9%`, `opus_hard_cases`: `32.4 → 38.2%`; `neon_hard_cases`: `56.6%`).
+  - **Độ trễ & An toàn:** `-O3` arm64 `p50 = 0.93 – 6.41 ms`, JSI overhead `0.14 ms` trên iOS Simulator; kiểm toán **Gemini 4 Neon 3 vòng: `PASS`** (0 P0, 0 P1, ASan + UBSan `-Wall -Wextra -Werror` sạch).
+- **Rủi ro mở & lý do chưa bỏ `Rule v0.5`:** `v2` vẫn chỉ đo trên dữ liệu giả lập (`0` tin nhắn đại lý thật) và sinh nhiều khách ảo (`Ph`) hơn trên câu hội thoại OOD (`opus_hard_cases`: `Ph = 106`). Xem chi tiết tại [07-track-a-end-to-end-nitro-v2.md](07-track-a-end-to-end-nitro-v2.md).
+
 ---
 
 ## 2. Tiêu chí nâng cấp có điều kiện (Pre-Registered Escalation Criteria)

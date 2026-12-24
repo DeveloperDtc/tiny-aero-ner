@@ -1,14 +1,14 @@
 /**
  * Active inference engine backend.
  * - `'nitro-cpp'`: Shared C++20 Nitro HybridObject (React Native iOS / Android).
- * - `'pure-ts'`: Pure TypeScript runtime (Expo Go / Web / Node / RevoPush OTA).
+ * - `'pure-ts'`: JS/TS fallback when native Nitro bindings are not linked.
  */
 export type EngineKind = 'nitro-cpp' | 'pure-ts';
 
 /**
  * Current state of the underlying inference kernel.
- * - `'stub'`: Structured placeholder response prior to porting the C++ PNR2 kernel.
- * - `'ready'`: Full `HierSepCNN_CRF` INT8 inference kernel active.
+ * - `'stub'`: No kernel attached (e.g. unconfigured `PureTsRunner`).
+ * - `'ready'`: Full `HierSepCNN_CRF` INT8 inference kernel active (`v1` or `v2`).
  */
 export type KernelStatus = 'stub' | 'ready';
 
