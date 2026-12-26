@@ -817,6 +817,161 @@ inline void linearRowDyn(const float* __restrict x,
   }
 }
 
+// ----------------------------------------------------------------------------
+// Packed pointwise kernels for the SepCNN blocks (~90% of inference time).
+//
+// Weights are stored in panels of PANEL_WIDTH outputs so that each input value is broadcast over one
+// contiguous strip of weights. 128-bit vector extensions (Clang/GCC) map to NEON on arm and SSE on
+// x86, so there are no per-architecture intrinsics and no runtime dispatch.
+// Output widths are rounded up to whole panels (zero weights, zero bias), so no tail loop is needed.
+// ----------------------------------------------------------------------------
+
+constexpr size_t PANEL_WIDTH = 16;
+constexpr size_t POINTWISE_BATCH = 16; // tokens per batch; keeps both scratch buffers in L1/L2
+
+constexpr size_t roundUpToPanel(size_t n) noexcept {
+  return (n + PANEL_WIDTH - 1) / PANEL_WIDTH * PANEL_WIDTH;
+}
+
+using F32x4 = float __attribute__((vector_size(16)));
+using I32x4 = int32_t __attribute__((vector_size(16)));
+
+inline F32x4 loadF32x4(const float* p) noexcept {
+  F32x4 v;
+  std::memcpy(&v, p, sizeof(v));
+  return v;
+}
+
+inline void storeF32x4(float* p, F32x4 v) noexcept { std::memcpy(p, &v, sizeof(v)); }
+
+inline F32x4 splatF32x4(float x) noexcept { return F32x4{x, x, x, x}; }
+
+/** Repack a row-major [outDim, inDim] matrix into [panel][inDim][PANEL_WIDTH]. */
+std::vector<float> packPanels(const std::vector<float>& w, size_t inDim, size_t outDim) {
+  std::vector<float> packed(inDim * roundUpToPanel(outDim), 0.0f);
+  for (size_t o = 0; o < outDim; ++o) {
+    float* panel = packed.data() + (o / PANEL_WIDTH) * inDim * PANEL_WIDTH;
+    for (size_t i = 0; i < inDim; ++i) panel[i * PANEL_WIDTH + o % PANEL_WIDTH] = w[o * inDim + i];
+  }
+  return packed;
+}
+
+/** PANEL_WIDTH outputs held in four registers. Written out by hand so that -Os/-O2 keep them there. */
+struct PanelAcc {
+  F32x4 v0, v1, v2, v3;
+
+  explicit PanelAcc(const float* b) noexcept
+      : v0(loadF32x4(b)), v1(loadF32x4(b + 4)), v2(loadF32x4(b + 8)), v3(loadF32x4(b + 12)) {}
+
+  void store(float* out) const noexcept {
+    storeF32x4(out, v0);
+    storeF32x4(out + 4, v1);
+    storeF32x4(out + 8, v2);
+    storeF32x4(out + 12, v3);
+  }
+};
+
+inline void linearPanel1(const float* __restrict x,
+                         const float* __restrict panel,
+                         const float* __restrict b,
+                         size_t inDim,
+                         float* __restrict out) noexcept {
+  PanelAcc acc(b);
+  for (size_t i = 0; i < inDim; ++i, panel += PANEL_WIDTH) {
+    const F32x4 xv = splatF32x4(x[i]);
+    acc.v0 += xv * loadF32x4(panel);
+    acc.v1 += xv * loadF32x4(panel + 4);
+    acc.v2 += xv * loadF32x4(panel + 8);
+    acc.v3 += xv * loadF32x4(panel + 12);
+  }
+  acc.store(out);
+}
+
+/** Two input rows per pass, so each weight is loaded once for both. */
+inline void linearPanel2(const float* __restrict xA,
+                         const float* __restrict xB,
+                         const float* __restrict panel,
+                         const float* __restrict b,
+                         size_t inDim,
+                         float* __restrict outA,
+                         float* __restrict outB) noexcept {
+  PanelAcc accA(b);
+  PanelAcc accB(b);
+  for (size_t i = 0; i < inDim; ++i, panel += PANEL_WIDTH) {
+    const F32x4 w0 = loadF32x4(panel), w1 = loadF32x4(panel + 4);
+    const F32x4 w2 = loadF32x4(panel + 8), w3 = loadF32x4(panel + 12);
+    const F32x4 a = splatF32x4(xA[i]);
+    const F32x4 c = splatF32x4(xB[i]);
+    accA.v0 += a * w0; accA.v1 += a * w1; accA.v2 += a * w2; accA.v3 += a * w3;
+    accB.v0 += c * w0; accB.v1 += c * w1; accB.v2 += c * w2; accB.v3 += c * w3;
+  }
+  accA.store(outA);
+  accB.store(outB);
+}
+
+/**
+ * out[r] = W * x[r] + b for `rows` rows. `packed` comes from packPanels(); `b` and every output row
+ * hold roundUpToPanel(outDim) floats.
+ */
+inline void linearPacked(const float* __restrict x,
+                         size_t xStride,
+                         size_t rows,
+                         const float* __restrict packed,
+                         const float* __restrict b,
+                         size_t inDim,
+                         size_t outDim,
+                         float* __restrict out) noexcept {
+  const size_t outStride = roundUpToPanel(outDim);
+  for (size_t o = 0; o < outStride; o += PANEL_WIDTH) {
+    const float* panel = packed + o * inDim;
+    size_t r = 0;
+    for (; r + 2 <= rows; r += 2) {
+      const float* xRow = x + r * xStride;
+      float* outRow = out + r * outStride + o;
+      linearPanel2(xRow, xRow + xStride, panel, b + o, inDim, outRow, outRow + outStride);
+    }
+    if (r < rows) linearPanel1(x + r * xStride, panel, b + o, inDim, out + r * outStride + o);
+  }
+}
+
+/** exp(x) for x <= 0 (Cephes `expf` polynomial, clamped at -87 where the result is still normal). */
+inline F32x4 expNonPositive(F32x4 x) noexcept {
+  const F32x4 lo = splatF32x4(-87.0f);
+  const I32x4 below = x < lo;
+  x = (F32x4)(((I32x4)lo & below) | ((I32x4)x & ~below));
+  // Truncation toward zero of (z - 0.5) rounds to nearest because z <= 0.
+  const I32x4 n = __builtin_convertvector(x * splatF32x4(1.44269504f) - splatF32x4(0.5f), I32x4);
+  const F32x4 nf = __builtin_convertvector(n, F32x4);
+  const F32x4 r = x - nf * splatF32x4(0.693359375f) + nf * splatF32x4(2.12194440e-4f);
+  F32x4 p = splatF32x4(1.9875691500e-4f);
+  p = p * r + splatF32x4(1.3981999507e-3f);
+  p = p * r + splatF32x4(8.3334519073e-3f);
+  p = p * r + splatF32x4(4.1665795894e-2f);
+  p = p * r + splatF32x4(1.6666665459e-1f);
+  p = p * r + splatF32x4(5.0000001201e-1f);
+  p = p * r * r + r + splatF32x4(1.0f);
+  return p * (F32x4)((n + 127) << 23);
+}
+
+/** Vector form of gelu() above; `len` must be a multiple of 4. */
+inline void geluInplace(float* arr, size_t len) noexcept {
+  const F32x4 one = splatF32x4(1.0f);
+  const I32x4 signMask = (I32x4)splatF32x4(-0.0f);
+  for (size_t i = 0; i < len; i += 4) {
+    const F32x4 x = loadF32x4(arr + i);
+    const F32x4 z = x * splatF32x4(0.7071067811865475f);
+    const I32x4 sign = (I32x4)z & signMask;
+    const F32x4 az = (F32x4)((I32x4)z ^ sign);
+    const F32x4 t = one / (one + splatF32x4(0.3275911f) * az);
+    F32x4 poly = splatF32x4(1.061405429f) * t - splatF32x4(1.453152027f);
+    poly = poly * t + splatF32x4(1.421413741f);
+    poly = poly * t - splatF32x4(0.284496736f);
+    poly = (poly * t + splatF32x4(0.254829592f)) * t;
+    const F32x4 y = one - poly * expNonPositive(-az * az);
+    storeF32x4(arr + i, splatF32x4(0.5f) * x * (one + (F32x4)((I32x4)y | sign)));
+  }
+}
+
 inline void conv1dGeluDyn(const float* __restrict x,
                           size_t len,
                           size_t inC,
@@ -1056,8 +1211,10 @@ void Pnr2Engine::Workspace::ensureSeqCapacity(size_t seqLen, const ModelConfig& 
   if (pooled.size() < cfg.charHidden * 4) pooled.resize(cfg.charHidden * 4);
   if (inCat.size() < cfg.tokCharOut + TOKEN_META_DIM) inCat.resize(cfg.tokCharOut + TOKEN_META_DIM);
   if (xPre.size() < cfg.dim) xPre.resize(cfg.dim);
-  if (pw1Out.size() < cfg.blockHidden) pw1Out.resize(cfg.blockHidden);
-  if (pw2Out.size() < cfg.dim) pw2Out.resize(cfg.dim);
+  const size_t pw1Size = POINTWISE_BATCH * roundUpToPanel(cfg.blockHidden);
+  const size_t pw2Size = POINTWISE_BATCH * roundUpToPanel(cfg.dim);
+  if (pw1Out.size() < pw1Size) pw1Out.resize(pw1Size);
+  if (pw2Out.size() < pw2Size) pw2Out.resize(pw2Size);
   if (pooledTmp.size() < cfg.dim) pooledTmp.resize(cfg.dim);
   if (repBuf.size() < cfg.dim * 3) repBuf.resize(cfg.dim * 3);
   if (aProj.size() < cfg.linkDim) aProj.resize(cfg.linkDim);
@@ -1263,10 +1420,15 @@ bool Pnr2Engine::loadModel(const uint8_t* data, size_t size) {
     if (!take(pfx + "dw.weight", cfg.dim * 5, dwRaw)) return false;
     blk.dwW = transposeDepthwiseWeight(dwRaw, cfg.dim, 5);
     if (!take(pfx + "dw.bias", cfg.dim, blk.dwB)) return false;
-    if (!take(pfx + "pw1.weight", cfg.blockHidden * cfg.dim, blk.pw1W)) return false;
+    std::vector<float> pwRaw;
+    if (!take(pfx + "pw1.weight", cfg.blockHidden * cfg.dim, pwRaw)) return false;
+    blk.pw1W = packPanels(pwRaw, cfg.dim, cfg.blockHidden);
     if (!take(pfx + "pw1.bias", cfg.blockHidden, blk.pw1B)) return false;
-    if (!take(pfx + "pw2.weight", cfg.dim * cfg.blockHidden, blk.pw2W)) return false;
+    blk.pw1B.resize(roundUpToPanel(cfg.blockHidden), 0.0f);
+    if (!take(pfx + "pw2.weight", cfg.dim * cfg.blockHidden, pwRaw)) return false;
+    blk.pw2W = packPanels(pwRaw, cfg.blockHidden, cfg.dim);
     if (!take(pfx + "pw2.bias", cfg.dim, blk.pw2B)) return false;
+    blk.pw2B.resize(roundUpToPanel(cfg.dim), 0.0f);
   }
 
   if (!take("out_norm.weight", cfg.dim, next.outNormW)) return false;
@@ -1560,6 +1722,8 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
   // 2. Pre-Norm Depthwise-Separable Dilated CNN blocks (dynamic depth & width)
   float* pw1Out = scratch_.pw1Out.data();
   float* pw2Out = scratch_.pw2Out.data();
+  const size_t pw1Stride = roundUpToPanel(cfg.blockHidden);
+  const size_t pw2Stride = roundUpToPanel(cfg.dim);
   for (size_t bi = 0; bi < cfg.numBlocks; ++bi) {
     const auto& blk = weights_.blocks[bi];
     for (size_t t = 0; t < T; ++t) {
@@ -1568,13 +1732,18 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
     }
     depthwiseConv1dDilatedDyn(scratch_.normed.data(), T, cfg.dim, 5, blk.dwW.data(),
                               blk.dwB.data(), blk.dilation, scratch_.dwOut.data());
-    for (size_t t = 0; t < T; ++t) {
-      linearRowDyn(scratch_.dwOut.data() + t * cfg.dim, blk.pw1W.data(),
+    for (size_t t = 0; t < T; t += POINTWISE_BATCH) {
+      const size_t rows = std::min(POINTWISE_BATCH, T - t);
+      linearPacked(scratch_.dwOut.data() + t * cfg.dim, cfg.dim, rows, blk.pw1W.data(),
                    blk.pw1B.data(), cfg.dim, cfg.blockHidden, pw1Out);
-      for (size_t k = 0; k < cfg.blockHidden; ++k) pw1Out[k] = gelu(pw1Out[k]);
-      linearRowDyn(pw1Out, blk.pw2W.data(), blk.pw2B.data(), cfg.blockHidden, cfg.dim, pw2Out);
-      float* __restrict xRow = scratch_.x.data() + t * cfg.dim;
-      for (size_t d = 0; d < cfg.dim; ++d) xRow[d] += pw2Out[d];
+      geluInplace(pw1Out, rows * pw1Stride);
+      linearPacked(pw1Out, pw1Stride, rows, blk.pw2W.data(), blk.pw2B.data(), cfg.blockHidden,
+                   cfg.dim, pw2Out);
+      for (size_t r = 0; r < rows; ++r) {
+        float* __restrict xRow = scratch_.x.data() + (t + r) * cfg.dim;
+        const float* __restrict dRow = pw2Out + r * pw2Stride;
+        for (size_t d = 0; d < cfg.dim; ++d) xRow[d] += dRow[d];
+      }
     }
   }
 

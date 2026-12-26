@@ -160,10 +160,10 @@ private:
     std::vector<float> normB;
     std::vector<float> dwW; // transposed at load time to [k=5, DIM=64] for contiguous SIMD
     std::vector<float> dwB;
-    std::vector<float> pw1W;
-    std::vector<float> pw1B;
-    std::vector<float> pw2W;
-    std::vector<float> pw2B;
+    std::vector<float> pw1W; // packed at load time into 16-output panels (see packPanels)
+    std::vector<float> pw1B; // zero-padded to whole panels
+    std::vector<float> pw2W; // packed like pw1W
+    std::vector<float> pw2B; // zero-padded to whole panels
     int dilation = 1;
   };
 

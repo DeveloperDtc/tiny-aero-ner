@@ -2,6 +2,11 @@
 
 All notable changes to `@datacomvn/tiny-aero-ner` are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **Text NER speed:** the pointwise layers of the SepCNN blocks (about 90% of inference time) now use weights packed at load time, 128-bit vectors (NEON/SSE via Clang vector extensions, no intrinsics) and a vectorized GELU. Outputs are unchanged on the 1,040 benchmark messages for both the v1 and v2 models (largest confidence difference `1.5e-4`), and memory after `loadModel()` is unchanged. Measured `~2.6x` faster on an x86-64 server at `-O2`; not measured on a phone yet.
+
 ## [2.0.0] - 2026-12-24
 
 First unified release combining **Text NER (C++20)**, **built-in `.xlsx` Excel import (`fflate`)**, **OS-native Vision / ML Kit unbundled OCR & QR**, and the **pure-TS identity document parser (`/id-doc`)** in a single npm package.
