@@ -116,7 +116,8 @@ function fmtDob(rng: () => number, y: number, m: number, d: number): string {
 }
 
 function cleanAscii(s: string): string {
-  return foldAscii(s).toUpperCase().replace(/[^A-Z0-9'’\-\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  // Same rule as every other benchmark set and `normalizeName`: apostrophes and hyphens become spaces.
+  return foldAscii(s).toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function makePax(rng: () => number, ageGroup: 'ADT' | 'CHD' | 'INF', kind: 'vn' | 'ethnic' | 'foreign' = 'vn', withDoc = true): SynthPax {
@@ -136,9 +137,9 @@ function makePax(rng: () => number, ageGroup: 'ADT' | 'CHD' | 'INF', kind: 'vn' 
     const [sur, giv, g] = pick(rng, FOREIGN_NAMES);
     gender = g;
     rawName = chance(rng, 0.5) ? `${sur}/${giv}` : `${sur} ${giv}`;
-    surname = sur;
-    givenName = giv;
-    fullName = `${sur} ${giv}`;
+    surname = cleanAscii(sur);
+    givenName = cleanAscii(giv);
+    fullName = `${surname} ${givenName}`;
   } else if (kind === 'ethnic') {
     const [nm, g] = pick(rng, ETHNIC_NAMES);
     gender = g;
