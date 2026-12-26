@@ -474,17 +474,21 @@ export function tryParseTable(
     }
 
     const sp: Span = [row.start, row.end];
+    let genderField = missingField<GenderCode>();
+    if (gender) {
+      const mismatch = !!cccdGender && cccdGender !== gender;
+      genderField = { status: mismatch ? 'review' : 'accepted', value: gender, source: 'rule', confidence: 0.97, span: sp, reasons: mismatch ? ['CCCD_GENDER_MISMATCH'] : [] };
+    } else if (cccdGender) {
+      // The gender digit is as reliable as the CCCD number it comes from (ADR-010)
+      genderField = docReasons.length === 0
+        ? { status: 'accepted', value: cccdGender, source: 'cccd', confidence: 0.97, span: sp, reasons: [] }
+        : { status: 'review', value: cccdGender, source: 'cccd', confidence: 0.7, span: sp, reasons: ['CCCD_INFERRED_GENDER'] };
+    }
     const fields: PassengerFields = {
       fullName: { status: fullName.includes(' ') ? 'accepted' : 'review', value: fullName, source: 'rule', confidence: 0.96, span: sp, reasons: fullName.includes(' ') ? [] : ['SINGLE_WORD_NAME'] },
       surname: surname ? { status: 'accepted', value: surname, source: 'rule', confidence: 0.96, span: sp, reasons: [] } : missingField<string>(),
       givenName: givenName ? { status: 'accepted', value: givenName, source: 'rule', confidence: 0.96, span: sp, reasons: [] } : missingField<string>(),
-      gender: gender
-        ? { status: cccdGender && cccdGender !== gender ? 'review' : 'accepted', value: gender, source: 'rule', confidence: 0.97, span: sp, reasons: cccdGender && cccdGender !== gender ? ['CCCD_GENDER_MISMATCH'] : [] }
-        : cccdGender
-          ? docReasons.length === 0
-            ? { status: 'accepted', value: cccdGender, source: 'cccd', confidence: 0.97, span: sp, reasons: [] }
-            : { status: 'review', value: cccdGender, source: 'cccd', confidence: 0.7, span: sp, reasons: ['CCCD_INFERRED_GENDER'] }
-          : missingField<GenderCode>(),
+      gender: genderField,
       type: missingField<PaxTypeCode>(),
       birthday: dobIso
         ? { status: dobReasons.length ? 'review' : 'accepted', value: dobIso, source: 'rule', confidence: dobReasons.length ? 0.65 : 0.98, span: sp, reasons: dobReasons }

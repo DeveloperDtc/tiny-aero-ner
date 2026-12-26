@@ -45,7 +45,14 @@ export interface ScanDocumentsOptions extends ScanDocumentOptions {
   ) => void;
 }
 
+/** Characters OCR gives for the MRZ filler `<`; lines with one are MRZ rows. */
+const MRZ_FILLER = /[<«‹]/;
+
 let cachedReadyStatus: OcrStatus | null = null;
+
+function unavailableStatus(reason: OcrStatus['reason']): OcrStatus {
+  return { platform: 'unknown', engine: 'none', ready: false, reason };
+}
 
 function sanitizeDimension(val: number | undefined, fallback: number): number {
   if (val === undefined || !Number.isFinite(val)) {
@@ -68,12 +75,7 @@ export async function getOcrStatus(forceRefresh = false): Promise<OcrStatus> {
   }
   const hybrid = getTinyAeroNerOcrHybridObject();
   if (!hybrid) {
-    return {
-      platform: 'unknown',
-      engine: 'none',
-      ready: false,
-      reason: 'MODEL_NOT_READY',
-    };
+    return unavailableStatus('MODEL_NOT_READY');
   }
   try {
     const raw = await hybrid.getOcrStatus();
@@ -83,12 +85,7 @@ export async function getOcrStatus(forceRefresh = false): Promise<OcrStatus> {
     }
     return parsed;
   } catch {
-    return {
-      platform: 'unknown',
-      engine: 'none',
-      ready: false,
-      reason: 'OCR_READ_FAILED',
-    };
+    return unavailableStatus('OCR_READ_FAILED');
   }
 }
 
@@ -134,11 +131,12 @@ function parseRawScan(
   }
   if (mrzLines.length > 0) {
     const modelReadings = readings.map((lines) => [
-      ...lines.filter((ln) => !/[<«‹]/.test(ln)),
+      ...lines.filter((ln) => !MRZ_FILLER.test(ln)),
       ...mrzLines,
     ]);
-    // The earlier reading wins a tie. OS OCR often turns `<` into letters that end up in the name, so the model
-    // goes first, unless its own name row has digits (never valid there): then it misread that row.
+    // The earlier reading wins a tie. OS OCR often turns `<` into letters that
+    // end up in the name, so the model goes first, unless its own name row has
+    // digits (never valid there): then it misread that row.
     const hasCleanNameRow = mrzLines.some((ln) => /^[A-Z<]+$/.test(ln));
     readings = hasCleanNameRow
       ? [...modelReadings, ...readings]
@@ -180,40 +178,31 @@ export async function scanDocument(
 
   const runOnce = async (
     dim: number
-  ): Promise<{ result: DocumentResult; width: number; height: number }> => {
-    let raw: RawOcrScanResult;
+  ): Promise<{ result: DocumentResult; longSide: number }> => {
+    let raw: RawOcrScanResult | null = null;
     try {
       raw = JSON.parse(await hybrid.scanImageRaw(uri, dim)) as RawOcrScanResult;
     } catch {
+      // The native call failed: check readiness again before the next photo.
       cachedReadyStatus = null;
+    }
+    if (!raw || raw.error) {
       return {
         result: { status: 'rejected', reasons: ['OCR_READ_FAILED'] },
-        width: 0,
-        height: 0,
+        longSide: 0,
       };
     }
-
-    if (raw.error) {
-      return {
-        result: { status: 'rejected', reasons: ['OCR_READ_FAILED'] },
-        width: 0,
-        height: 0,
-      };
-    }
-
-    const result = parseRawScan(raw, {
-      flightDate: options?.flightDate,
-      today: options?.today,
-    });
     return {
-      result,
-      width: raw.width ?? 0,
-      height: raw.height ?? 0,
+      result: parseRawScan(raw, {
+        flightDate: options?.flightDate,
+        today: options?.today,
+      }),
+      longSide: Math.max(raw.width ?? 0, raw.height ?? 0),
     };
   };
 
   const first = await runOnce(maxDimension);
-  const wasDownscaled = Math.max(first.width, first.height) >= maxDimension - 2;
+  const wasDownscaled = first.longSide >= maxDimension - 2;
   const shouldRetry =
     wasDownscaled &&
     retryMaxDimension > maxDimension &&
