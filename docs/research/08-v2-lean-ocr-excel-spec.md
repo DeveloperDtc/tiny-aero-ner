@@ -36,4 +36,5 @@
 4. iOS device build (`pod install` + HEIC + all 8 EXIF orientations + filenames with spaces/Vietnamese/`#`, on iOS 15/16 if supported and current iOS).
 5. ~~Join MRZ fragments on the same row in native code (Opus 5.6 P1-1).~~ Done in `MrzReader` (ADR-011) for rows sent to the MRZ model.
 6. LBA integration note: pass raw URI directly from `expo-image-picker` (avoid `src/utils/file/index.ts:611` pre-converting all HEIC images via `Promise.all`).
-7. Document flattening and the MRZ model on real phones and consented real cards; so far only simulated images on macOS Vision were measured.
+7. Document flattening and the MRZ model on real phones and consented real cards; so far only simulated images were measured, with Vision on macOS and ML Kit on an Android 17 emulator.
+8. Google's scan screen (`openDocumentScanner()`) on a device with the Play Store; only its Cancel path was checked.

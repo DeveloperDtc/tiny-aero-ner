@@ -51,11 +51,11 @@
 - **Quyết định:** Đóng gói toàn bộ đường ống suy luận **zero-dependency C++20** trong Nitro Module `TinyAeroNer` (`@datacomvn/tiny-aero-ner`): `rawText → Tokenizer.cpp → Chunker (≤ 512) → Pnr2Engine.cpp (dynamic config, 4 heads gồm doc_type_head) → NativeParser.cpp (1-to-1 greedy Biaffine + CHỈ xác thực toán học lịch/CCCD/tuổi)` qua một hàm duy nhất `parse(rawText, flightDate?, today?)`. Loại bỏ hoàn toàn regex cue-word, `tryParseGds`, và hack `sameLine` ở runtime native. Phạm vi gói npm chỉ nhắm **React Native** (web dùng trực tiếp file trong `models/`).
 - **Bằng chứng định lượng (`8db44fe` — `v3.1`):**
   - **7-benchmark zero-heuristic (`v3.1` vs `v2`, `1,040` tin):** tăng `PEM` 6/7 bộ (`multi_msg_paste`: **`78.7%`, `Count 100.0%`, `Ph = 0`, `Miss = 0`**; `sealed_v2`: **`70.9%`**; `sealed_v1`: **`58.2%`**; `neon_vn_shorthand`: **`79.3%`, `FAR 1.97%`**), giảm `FAR` 7/7 bộ, giảm `Ph` **`252 → 138` (`-45%`)**, giảm `Miss` **`15 → 13`**.
-  - **Độ trễ & An toàn:** `-O3` arm64 `p50 = 0.93 – 6.44 ms`, JSI overhead `0.14 ms` trên iOS Simulator; ASan + UBSan `-Wall -Wextra -Werror` sạch (nền tảng `aab36a7` đạt 4-head parity `100.000%` & Gemini 4 Neon R3 `PASS`).
+  - **Độ trễ & An toàn:** `-O3` arm64 `p50 = 0.93 – 6.44 ms`, JSI overhead `0.14 ms` trên iOS Simulator (số của `2.0.0`; sau tối ưu kernel `p50` còn `0.29 – 1.88 ms` trên 4 bộ đã đo lại, xem mục 7 tài liệu 07); ASan + UBSan `-Wall -Wextra -Werror` sạch (nền tảng `aab36a7` đạt 4-head parity `100.000%` & Gemini 4 Neon R3 `PASS`).
 - **Rủi ro mở & lý do chưa bỏ `Rule v0.5`:** vẫn chỉ đo trên dữ liệu giả lập (`0` tin nhắn đại lý thật). Xem chi tiết tại [07-track-a-end-to-end-nitro-v2.md](07-track-a-end-to-end-nitro-v2.md).
 
 ### ADR-009: Ưu tiên giảm trường tự chấp nhận sai, chấp nhận hỏi lại nhiều hơn (Text NER C++)
-- **Trạng thái:** Đề xuất trên nhánh `perf/pnr2-kernel-and-review-rules`. Model `v3.1` giữ nguyên, không train lại.
+- **Trạng thái:** Đã áp dụng ngày 2026-12-26 (nhánh `perf/pnr2-kernel-and-review-rules`), chưa phát hành npm. Model `v3.1` giữ nguyên, không train lại.
 - **Quyết định:** Năm luật xác định trong `NativeParser.cpp`, chỉ đổi trạng thái chứ không đổi giá trị, không dùng từ khóa ngôn ngữ:
   1. Danh xưng trẻ em chung đi với ngày sinh dưới 2 tuổi thì nhận `INF`.
   2. Dán theo cột thì `COLUMN_PASTE_REVIEW`.
@@ -75,7 +75,7 @@
 - **Hạn chế:** Các luật được chọn sau khi xem lỗi trên chính các bộ này, và toàn bộ vẫn là dữ liệu tổng hợp. Cần tin nhắn thật để xác nhận.
 
 ### ADR-010: Tự điền giới tính theo số CCCD
-- **Trạng thái:** Đã duyệt ngày 2026-12-26, triển khai trên nhánh `perf/pnr2-kernel-and-review-rules`. Thay quy tắc cũ "giới tính từ CCCD luôn `review`".
+- **Trạng thái:** Đã duyệt và áp dụng ngày 2026-12-26 (nhánh `perf/pnr2-kernel-and-review-rules`), chưa phát hành npm. Thay quy tắc cũ "giới tính từ CCCD luôn `review`".
 - **Quyết định:** Khi khách không ghi giới tính, lấy từ chữ số thứ 4 của CCCD và đi theo trạng thái của chính số đó:
   - **Text NER (C++ và TS):** `documentCode` được chấp nhận thì `gender` là `accepted`, `source: 'cccd'`. Số đang `review` (lệch năm sinh, mã tỉnh lạ, dán theo cột, mất số 0 đầu) thì `gender` vẫn `review` với `CCCD_INFERRED_GENDER`.
   - **Excel:** ô giới tính trống hoặc không có cột thì điền theo CCCD đủ 12 số, đúng mã tỉnh và không lệch năm sinh. Ô có chữ nhưng không đọc được thì để trống như cũ.
@@ -93,6 +93,7 @@
 - **Cách đọc bảng:** Đáp án gốc có một phần yêu cầu giới tính suy từ CCCD phải ở `review`, nên điền đúng vẫn bị tính là sai. "Đáp án theo quy tắc mới" bỏ yêu cầu đó cho khách có CCCD 12 số không bị gắn `review`; chỉ áp dụng lúc chấm, không sửa file dữ liệu.
 
 ### ADR-011: Nắn phẳng giấy tờ và đọc lại dòng MRZ bằng model FastMRZ
+- **Trạng thái:** Đã duyệt và áp dụng ngày 2026-12-26 (nhánh `perf/pnr2-kernel-and-review-rules`), chưa phát hành npm.
 - **Bối cảnh:** Ảnh chụp nghiêng, xa hoặc mờ làm Apple Vision / ML Kit đọc sai dòng MRZ, nhất là ký tự `<`, nên nhiều ảnh phải nhập tay. Quy tắc cũ cấm mọi model OCR ngoài hệ điều hành.
 - **Quyết định (người dùng duyệt ngày 2026-12-26):**
   - Khi lượt đầu không thấy QR: nắn phẳng, phóng to giấy tờ rồi đọc lại QR và chữ. iOS dùng Vision + Core Image. ML Kit trên Android không tìm được khung giấy tờ trong ảnh có sẵn, nên chỉ xoay, cắt và phóng to theo góc dòng chữ; ảnh chụp mới có thể dùng màn quét của Google qua `openDocumentScanner()`.
@@ -142,7 +143,7 @@ flowchart LR
 ### Lộ trình phát hành & Chiến lược đóng gói (`1` package duy nhất)
 - **`v1` (`1.0.x`, npm hiện có `1.0.0`):** **Text NER** (chat, paste nhiều tin, bảng text, GDS/PNR).
 - **`v1-extend`** *(model `.pnr2` hoán đổi trên `1.x`)*: Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn**.
-- **`v2` (`2.x`, đang hợp nhất trên nhánh `main` — xem [ADR-008](08-v2-lean-ocr-excel-spec.md)):** **1 package duy nhất `@datacomvn/tiny-aero-ner`** (`packages/react-native/` + `example/` bên trong) gồm **Text NER C++20 + import Excel `.xlsx` (`fflate`, không tách `/excel`) + OCR/QR native siêu nhẹ** (Apple Vision `~0 KB` iOS / Android ML Kit unbundled `~0.46 MB`, upscale QR 3× cho ảnh nhỏ, nắn phẳng giấy tờ và model dòng MRZ `~0.6 MB`, xem ADR-011) + parser QR/MRZ & fallback chữ in thuần TS (`ocr-text` luôn `review`, bổ sung `issueDate`, `issuePlace`, `placeOfOrigin` với provenance từng trường; hỗ trợ CCCD 2021, Căn cước 2024, hộ chiếu VN & quốc tế).
+- **`v2` (`2.x`, trên nhánh `main` — xem [ADR-008](08-v2-lean-ocr-excel-spec.md)):** **1 package duy nhất `@datacomvn/tiny-aero-ner`** (`packages/react-native/` + `example/` bên trong) gồm **Text NER C++20 + import Excel `.xlsx` (`fflate`, không tách `/excel`) + OCR/QR native siêu nhẹ** (Apple Vision `~0 KB` iOS / Android ML Kit unbundled `~0.46 MB`, upscale QR 3× cho ảnh nhỏ, nắn phẳng giấy tờ và model dòng MRZ `~0.6 MB`, xem ADR-011) + parser QR/MRZ & fallback chữ in thuần TS (`ocr-text` luôn `review`, bổ sung `issueDate`, `issuePlace`, `placeOfOrigin` với provenance từng trường; hỗ trợ CCCD 2021, Căn cước 2024, hộ chiếu VN & quốc tế).
 - **`v2-extend`** *(model `.pnr2` hoán đổi trên `2.x`)*: Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn** cho luồng `v2`.
 - **Chiến lược phân phối & định hướng phát triển (chốt cuối cùng):**
   - Hợp nhất toàn bộ vào **1 package npm duy nhất `@datacomvn/tiny-aero-ner`** (không tách riêng gói OCR, không tách `/excel`).
@@ -162,7 +163,7 @@ flowchart LR
    - Thu thập 200–500 tin nhắn đặt vé thật (đã xin consent & thay thế PII thật bằng PII giả cùng cấu trúc/độ dài/dấu thanh) làm tập `real_dev` và `real_heldout` mới.
    - Đo lại baseline `hybrid` và `hybrid+crf` trên `real_heldout` để kiểm định Gate 1 một cách trung thực.
 3. **Giai đoạn C — Tích hợp có kiểm soát vào LBA:**
-   - Khắc phục 6 lỗi ứng dụng đã xác minh trong [docs/app-integration-notes.md](../app-integration-notes.md) (bỏ tiền xử lý hạ chữ/bỏ dấu, sửa bug `Gender.FEMALE === 0`, ghép slot theo `type`, xóa field cũ khi dán lại, thêm UI xác nhận badge `review`).
+   - Khắc phục các lỗi ứng dụng đã xác minh trong [docs/app-integration-notes.md](../app-integration-notes.md) (bỏ tiền xử lý hạ chữ/bỏ dấu, sửa bug `Gender.FEMALE === 0`, ghép slot theo `type`, xóa field cũ khi dán lại, thêm UI xác nhận badge `review`).
    - Triển khai `hybrid` mặc định qua RevoPush OTA và đo latency thực tế trên thiết bị Android tầm thấp.
 
 ---

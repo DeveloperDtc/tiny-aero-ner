@@ -26,10 +26,11 @@ During Round 1 & Round 2 research, `claude-opus-5-6` and `gemini-4-neon` verifie
 
 6. **No review UI for ambiguous fields:**
    - The legacy `QuickInputPassengerInfo[]` return shape cannot surface `review` / `alternatives` / `warnings`.
-   - **Fix:** Show a confirmation step displaying `needsReview` badges (`BARE_P_PASSPORT_AMBIGUOUS`, `CCCD_DOB_MISMATCH`, `CCCD_GENDER_MISMATCH`, `COLUMN_PASTE_REVIEW`, `PAX_TYPE_AGE_MISMATCH`, `CHD_OR_INF_AMBIGUOUS`) before committing values to the booking form.
+   - **Fix:** Show a confirmation step displaying `needsReview` badges (`BARE_P_PASSPORT_AMBIGUOUS`, `CCCD_DOB_MISMATCH`, `CCCD_GENDER_MISMATCH`, `COLUMN_PASTE_REVIEW`, `PAX_TYPE_AGE_MISMATCH`, `CHD_OR_INF_AMBIGUOUS`, `CMND_NO_LONGER_VALID`, `CCCD_INFERRED_GENDER`, `LOW_CONFIDENCE`) before committing values to the booking form.
 
 7. **OTA compatibility (`@revopush/react-native-code-push 2.6.3`):**
    - Because PassengerNER ships as **pure TypeScript** (0 KB native binary delta), updates ship over RevoPush OTA without requiring App Store / Play Store releases.
+   - This holds for the rule-based TypeScript engine (`src/hybrid.ts`) only. `@datacomvn/tiny-aero-ner` (C++ Text NER, OCR, MRZ model) contains native code: adding or upgrading it needs a new store build.
 
 8. **`rxFullName` output constraint (`src/utils/regex/index.ts:32-58`):**
    - Booking form requires ASCII uppercase letters, single spaces, ≥ 2 words (`/^[a-zA-Z]+(?: [a-zA-Z]+)+$/`). PassengerNER normalizes `Đ/đ -> D` and outputs uppercase ASCII matching this rule, while flagging 1-word names as `SINGLE_WORD_NAME`.
@@ -50,3 +51,10 @@ During Round 1 & Round 2 research, `claude-opus-5-6` and `gemini-4-neon` verifie
 
 12. **Use the 0-KB-weights pure Hybrid entry (`src/hybrid.ts`):**
     - Import `parsePassengers` / `processString` from `src/hybrid.ts` (or `src/adapters/lba.ts`, which now routes through `src/core.ts`) so `weights.generated.ts` (`64.1 KB`) is never pulled into the LBA / RevoPush OTA bundle.
+
+13. **Scanning ID photos with `@datacomvn/tiny-aero-ner`:**
+    - Pass the raw picker URI to `scanDocument(uri)` / `scanDocuments(uris)`. Do not convert HEIC in JS first.
+    - For new photos on Android, try `openDocumentScanner()` and fall back to the app's camera screen when it returns `unavailable` (iOS, or no Google Play Services).
+    - Autofill only `accepted` fields. Printed text and a gender taken from the CCCD number stay in `review`.
+    - `MODEL_NOT_READY` means Play Services is still downloading the ML Kit models: ask the user to try again later. `PLAY_SERVICES_UNAVAILABLE` means the device cannot scan: keep manual entry available.
+    - Before release, test on real phones with real cards. So far only simulated photos were measured (ADR-011).

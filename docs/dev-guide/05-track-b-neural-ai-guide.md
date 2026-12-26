@@ -75,7 +75,7 @@ node scripts/evaluate.ts --set data/distill/neon_hard_cases.jsonl --neural --com
 ## 5. Tài liệu chuyên sâu liên quan
 
 - Chi tiết nghiên cứu, số liệu từng vòng, bootstrap CI, lệnh retrain đầy đủ: [06-track-b-neural-hiersepcnn-crf.md](../research/06-track-b-neural-hiersepcnn-crf.md)
-- Nhật ký quyết định kiến trúc (ADR-006 / ADR-007): [05-decision-log-and-escalation-criteria.md](../research/05-decision-log-and-escalation-criteria.md)
+- Nhật ký quyết định kiến trúc (ADR-006, ADR-007, ADR-009, ADR-010): [05-decision-log-and-escalation-criteria.md](../research/05-decision-log-and-escalation-criteria.md)
 
 ---
 
@@ -93,4 +93,5 @@ if (runner instanceof NitroRunner) {
 ```
 
 - **Khác biệt lớn nhất so với Track B TS:** toàn bộ `Tokenizer` → `Chunker (≤ 512)` → `HierSepCNN_CRF 4-head` → xác thực lịch/CCCD/tuổi chạy **100% trong C++20** (0 JS heuristic, 0 `tryParseGds`, 0 regex cue-word).
+- **Sau bản `2.0.0`:** nhanh hơn khoảng `3.2x`, thêm luật `review` (ADR-009), giới tính lấy theo CCCD được chấp nhận (ADR-010). Model không đổi.
 - **Tài liệu kỹ thuật chi tiết:** [07-track-a-end-to-end-nitro-v2.md](../research/07-track-a-end-to-end-nitro-v2.md) và [`packages/react-native/README.md`](../../packages/react-native/README.md).

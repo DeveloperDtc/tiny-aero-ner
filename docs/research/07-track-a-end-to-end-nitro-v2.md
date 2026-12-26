@@ -1,6 +1,6 @@
 # 07. Track A v2 — End-to-End Nitro C++20 (`parse()`, 4-head `516.8 KB` INT8)
 
-> **Phạm vi:** Tài liệu hóa kiến trúc, quá trình huấn luyện, kiểm chứng parity/sanitizers, bảng benchmark zero-heuristic 6 tập, và vòng kiểm toán độc lập 3 lượt (`gemini-4-neon`) cho **Track A v2** tại commit **`aab36a7`** (nhánh `main`).
+> **Phạm vi:** Tài liệu hóa kiến trúc, quá trình huấn luyện, kiểm chứng parity/sanitizers, bảng benchmark zero-heuristic 6 tập, và vòng kiểm toán độc lập 3 lượt (`gemini-4-neon`) cho **Track A v2** tại commit **`aab36a7`** (nhánh `main`). Mục 6 ghi model `v3.1`, mục 7 ghi các thay đổi sau bản `2.0.0`; số ở mục 3–6 là của thời điểm đó.
 
 > [!IMPORTANT]
 > **Cam kết trung thực về dữ liệu:** Toàn bộ số liệu bên dưới được đo trên dữ liệu **synthetic / AI-authored** (`0` tin nhắn đại lý thật đã consent). `test_neon` và `sealed_v2` đã được soi lỗi nên không còn truly held-out; `sealed_v1` có rò rỉ mẫu câu từ Iter 5 (`ma don #`, `tuoi ghe`, comment trích `sealed_057`); `multi_msg_paste` bám sát phân phối `generate-v2.ts` nên cần coi chênh lệch là cận trên.
@@ -114,7 +114,24 @@ Sau khi phát hiện `v3` (`seed 13`) giảm `-56%` khách ảo nhưng làm rớ
 
 ---
 
-## 7. Bước tiếp theo khuyến nghị
+## 7. Thay đổi sau bản `2.0.0` *(2026-12-26, model `v3.1` giữ nguyên)*
+
+**Tốc độ kernel.** Lớp pointwise trong các block SepCNN chiếm khoảng 90% thời gian. Trọng số được đóng gói lúc nạp model (`cpp/PackedLinear.hpp`), tính bằng vector 128-bit, arm64 xử lý 4 token mỗi lượt, `GELU` được vector hóa, và bộ mã hóa ký tự dùng chung kernel này. Kết quả trích xuất không đổi trên `1,040` tin với cả `v1` và `v2` (lệch độ tin cậy lớn nhất `1.9e-4`).
+
+| `p50`, Apple M2, `-O3` | `2.0.0` | Hiện tại |
+|---|---:|---:|
+| `test_neon` | `2.67 ms` | `0.80 ms` |
+| `multi_msg_paste` | `6.27 ms` | `1.88 ms` |
+
+`sealed_v1` hiện là `0.29 ms`, `sealed_v2` là `0.37 ms`. Chưa đo trên điện thoại.
+
+**Luật xác định trong `NativeParser.cpp`.** Năm luật `review` (ADR-009) và giới tính theo CCCD được chấp nhận (ADR-010), không dùng từ khóa ngôn ngữ. Gộp 7 bộ: `PEM` `67.76% → 71.53%`, `FAR` `6.24% → 4.14%`, `Cov` `87.97% → 86.72%`. Cách đo và giới hạn nằm ở [tài liệu 05](05-decision-log-and-escalation-criteria.md).
+
+**Test C++.** `native_parser_test`, `pnr2_kernel_test` (so kernel mới với bản scalar) và `mrz_reader_test` sạch với ASan + UBSan. Lệnh chạy ở [hướng dẫn 02](../dev-guide/02-quickstart-and-demo.md).
+
+---
+
+## 8. Bước tiếp theo khuyến nghị
 
 1. **Thu thập 200–500 tin nhắn đại lý thật đã consent & ẩn danh** làm tập `real_heldout` để đo chính xác độ khái quát hóa (đặc biệt tỷ lệ `Ph` và `FAR`).
 2. **Đo release build (`-O3` / Hermes release)** trên thiết bị Android tầm thấp thật.

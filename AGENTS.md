@@ -6,7 +6,7 @@ Guidance for any agent working in `PassengerNER` (`@datacomvn/tiny-aero-ner` mon
 
 | Folder | Package | Role |
 |---|---|---|
-| `packages/react-native/` | `@datacomvn/tiny-aero-ner` | **Single unified library:** end-to-end C++20 Nitro Text NER (`parse()`, `parseAsync()`, `loadModel()`) **+ built-in pure-TS `.xlsx` Excel import (`readPassengersFromXlsx`, NO `/excel` subpath)** **+ OS-native OCR/QR (`scanDocument()`, `scanDocuments()`, Apple Vision / Android ML Kit unbundled only)** **+ pure-TS identity document parser (`parseIdDocument()`, `dedupeIdDocumentResults()`, also available at `/id-doc`)**. |
+| `packages/react-native/` | `@datacomvn/tiny-aero-ner` | **Single unified library:** end-to-end C++20 Nitro Text NER (`parse()`, `parseAsync()`, `loadModel()`) **+ built-in pure-TS `.xlsx` Excel import (`readPassengersFromXlsx`, NO `/excel` subpath)** **+ OS-native OCR/QR (`scanDocument()`, `scanDocuments()`, `openDocumentScanner()`, Apple Vision / Android ML Kit unbundled only)** **+ pure-TS identity document parser (`parseIdDocument()`, `dedupeIdDocumentResults()`, also available at `/id-doc`)**. |
 | `packages/react-native/example/` | `@datacomvn/tiny-aero-ner-example` | Yarn workspace bare React Native `0.89.1` app demonstrating all features (`Text NER`, `Excel`, `OCR / ID`, `Số liệu`). |
 
 ## Mandatory Sync Rule: Text NER ↔ Excel ↔ OCR/ID-Doc ↔ Example
@@ -27,6 +27,7 @@ Guidance for any agent working in `PassengerNER` (`@datacomvn/tiny-aero-ner` mon
 4. **Example app (`packages/react-native/example/`)**
    - Keep `Text NER`, `Excel`, `OCR / ID`, and `Số liệu` tabs updated whenever APIs or presets change.
 5. **Documentation**
+   - Add user-visible changes to `packages/react-native/CHANGELOG.md` under `[Unreleased]`.
    - Update affected READMEs (`README.md`, `packages/react-native/README.md`, `packages/react-native/example/README.md`), `docs/research/05-decision-log-and-escalation-criteria.md`, and `docs/research/08-v2-lean-ocr-excel-spec.md` whenever strategy or packaging changes.
 
 ## Hard Constraints (Do Not Violate)
@@ -51,3 +52,5 @@ cd example && ../node_modules/.bin/tsc --noEmit
 # 3. Root repo
 cd ../../.. && npm run typecheck && npm test
 ```
+
+When `cpp/` changes, also run the C++ tests listed in `docs/dev-guide/02-quickstart-and-demo.md` (section 3).

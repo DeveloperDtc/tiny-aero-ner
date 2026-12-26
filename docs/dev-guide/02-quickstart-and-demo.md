@@ -3,11 +3,12 @@
 ## 1. Bản đồ thư mục dự án
 
 ```text
-/Users/datacom/Desktop/PassengerNER
+tiny-aero-ner/
 ├── packages/react-native/      # 1 package duy nhất @datacomvn/tiny-aero-ner
-│   ├── cpp/                    # Tokenizer.cpp, Pnr2Engine.cpp, NativeParser.cpp, HybridTinyAeroNer.cpp
+│   ├── cpp/                    # Tokenizer, Pnr2Engine (kernel ở PackedLinear.hpp), NativeParser, MrzReader; test ở cpp/tests/
 │   ├── ios/ & android/         # Apple Vision / Android ML Kit unbundled (~0 KB iOS / ~0.46 MB Android), nắn phẳng giấy tờ
 │   ├── src/                    # TinyAeroNer*.nitro.ts, NitroRunner, excel/, id-doc/, ocr/
+│   ├── test/                   # 57 tests: Excel, id-doc, OCR, runner
 │   ├── assets/                 # Model đọc dòng MRZ (FastMRZ INT8, ~0.6 MB)
 │   └── example/                # App mẫu bare RN 0.89.1 (Text NER, Excel, OCR / ID, Số liệu)
 ├── models/                     # Artifact PNR2 INT8 dùng chung (web & mobile)
@@ -16,7 +17,7 @@
 ├── src/                        # Lõi nghiên cứu TS thuần (Rule v0.5 hybrid + neural v1 + disagreement guard)
 ├── neural/                     # Pipeline PyTorch huấn luyện & export PNR2 INT8 (v1 & v2)
 ├── training/                   # Pipeline Python CRF cũ (uv + python-crfsuite)
-├── scripts/                    # CLI: generate, generate-v2, evaluate, bench, check-hermes.sh
+├── scripts/                    # CLI: generate, generate-v2, evaluate, bench, check-hermes.sh, export-mrz-model.py
 ├── test/                       # 59 tests (8 suites: regression, parity, special-names, v0.5...)
 ├── data/                       # dev, sealed, sealed_v2, realistic, distill/
 ├── baseline/                   # Bản đóng băng bộ regex cũ để đối chiếu công bằng
@@ -40,7 +41,7 @@
 # 1. Kiểm tra kiểu TypeScript nghiêm ngặt
 npm run typecheck
 
-# 2. Chạy toàn bộ 58 bài test (8 suites) trên CẢ 2 múi giờ
+# 2. Chạy toàn bộ 59 bài test (8 suites) trên CẢ 2 múi giờ
 TZ=UTC npm test && TZ=America/New_York npm test
 
 # 3. Đánh giá benchmark chuẩn (thêm --neural / --guard nếu muốn đối chiếu Track B v1)
@@ -53,6 +54,23 @@ npm run bench
 npm run check:hermes
 ```
 
+Trong `packages/react-native/`:
+
+```bash
+# 5. Kiểm tra gói npm (57 tests)
+yarn typecheck && yarn lint && yarn prepare && yarn test
+
+# 6. Test C++ (cần khi sửa cpp/)
+F="-std=c++20 -O2 -Wall -Wextra -fsanitize=address,undefined"
+clang++ $F cpp/tests/native_parser_test.cpp cpp/NativeParser.cpp cpp/Pnr2Engine.cpp cpp/Tokenizer.cpp -o /tmp/parser_test
+/tmp/parser_test ../../models/hiersepcnn-v2/model.pnr2
+clang++ $F -Wno-unused-function cpp/tests/pnr2_kernel_test.cpp -o /tmp/kernel_test && /tmp/kernel_test
+clang++ $F cpp/tests/mrz_reader_test.cpp cpp/MrzReader.cpp -o /tmp/mrz_test
+/tmp/mrz_test assets/mrz_ocr.bin cpp/tests/fixtures/mrz_td3.pgm
+```
+
+> Dùng `bash` để chạy khối lệnh C++: `zsh` không tách `$F` thành nhiều tham số.
+
 ---
 
 ## 4. Hướng dẫn chạy App Example (bare React Native `0.89.1` + Nitro C++20)
@@ -60,7 +78,7 @@ npm run check:hermes
 App mẫu nằm tại [`packages/react-native/example/`](../../packages/react-native/example/), dùng template bare React Native thuần (không Expo) để demo trọn bộ **`@datacomvn/tiny-aero-ner`** (**Nitro C++20 `parse()`** + **Excel `.xlsx`** + **OCR / QR native & `/id-doc`**).
 
 ```bash
-cd /Users/datacom/Desktop/PassengerNER/packages/react-native
+cd packages/react-native
 yarn install
 yarn prepare
 
@@ -78,7 +96,7 @@ Xem chi tiết thêm tại [`packages/react-native/example/README.md`](../../pac
 ### Các tab trong App Example
 - **`Text NER`:** 4 chế độ (`Rule v0.5`, `Neural AI`, `Legacy cũ`, `So sánh`) + 15 preset tin nhắn, hiển thị badge xanh (`accepted`) / vàng (`review`) / trống (`missing`) và độ trễ thực tế.
 - **`Excel`:** Demo `readPassengersFromXlsx` import trực tiếp từ `@datacomvn/tiny-aero-ner`.
-- **`OCR / ID`:** Demo trạng thái native + `scanDocument(uri)` (dùng ngày thực tế thiết bị) và các mẫu QR/MRZ thuần TS (`/id-doc`).
+- **`OCR / ID`:** Demo trạng thái native, chọn nhiều ảnh, chụp ảnh, nút **Quét giấy tờ** (màn quét của Google, chỉ Android), `scanDocument(uri)` (dùng ngày thực tế thiết bị) và các mẫu QR/MRZ thuần TS (`/id-doc`).
 - **`Số liệu` (`AiInfoTab`):** Tóm tắt kết quả Track A v2, 4-head parity, overhead JSI, kiến trúc 1 gói duy nhất, và cảnh báo trung thực về dữ liệu giả lập.
 
 ---

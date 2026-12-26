@@ -6,13 +6,18 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
   1. **`packages/react-native/` (`@datacomvn/tiny-aero-ner`)** — **1 thư viện duy nhất** gồm:
      - **Text NER end-to-end (Nitro C++20):** `parse(rawText, flightDate?, today?)`, `parseAsync()`, `loadModel()` (**0 JS heuristic / 0 regex cue-word / 0 `tryParseGds`**).
      - **Import Excel `.xlsx` thuần TS (`fflate`) tích hợp trực tiếp:** `readPassengersFromXlsx` (**không tách `/excel`**, không dùng `xlsx@0.18.5`).
-     - **OCR & QR native siêu nhẹ:** `scanDocument()`, `scanDocuments()` (Apple Vision `~0 KB` iOS / Android ML Kit **unbundled Play Services `~0.46 MB`**, không đính kèm model ML Kit) + nắn phẳng giấy tờ và đọc lại dòng MRZ bằng model FastMRZ INT8 `~0.6 MB` (C++ của thư viện, không ONNX Runtime) + parser QR/MRZ thuần TS (`parseIdDocument`, `dedupeIdDocumentResults`, cũng có ở subpath `/id-doc`).
+     - **OCR & QR native siêu nhẹ:** `scanDocument()`, `scanDocuments()`, `openDocumentScanner()` (màn quét của Google, chỉ Android) (Apple Vision `~0 KB` iOS / Android ML Kit **unbundled Play Services `~0.46 MB`**, không đính kèm model ML Kit) + nắn phẳng giấy tờ và đọc lại dòng MRZ bằng model FastMRZ INT8 `~0.6 MB` (C++ của thư viện, không ONNX Runtime) + parser QR/MRZ thuần TS (`parseIdDocument`, `dedupeIdDocumentResults`, cũng có ở subpath `/id-doc`).
   2. **`packages/react-native/example/` (`@datacomvn/tiny-aero-ner-example`)** — Yarn workspace bare React Native `0.89.1`, demo trọn bộ 4 tab (`Text NER`, `Excel`, `OCR / ID`, `Số liệu`).
   3. **`models/`** — Artifact nhị phân `PNR2` INT8 dùng chung (web hoặc nền tảng khác lấy trực tiếp file trong `models/`):
      - **`models/hiersepcnn-v2/model.pnr2`** (`529,188 B` ≈ `516.8 KB` INT8, **472,946** params, 4 heads gồm `doc_type_head`, **Track A `v3.1`**, SHA-256 `8723985d...407a`).
      - **`models/hiersepcnn-v1/model.pnr2`** (`135,924 B` ≈ `132.7 KB` INT8, **107,423** params, 3 heads, giữ cho tương thích ngược & `PureTS`).
   4. **`src/` + `neural/` + `training/` + `scripts/` + `data/`** — Nghiên cứu, `Rule v0.5` (`src/hybrid.ts`, mặc định an toàn `0 KB` model), `Dual-Track Guard` (`src/neural/disagreement.ts`), và pipeline huấn luyện/đánh giá/kiểm thử.
-- **Tình trạng kiểm chứng (`8db44fe`):** `58/58` tests PASS (8 suites, `TZ=UTC` & `TZ=America/New_York`) | `packages/react-native` `yarn typecheck && yarn lint && yarn prepare` 0 lỗi / 0 cảnh báo | **Tokenizer C++ ↔ TS `100.000%`** (`984/984 msgs`, `43,041` tokens, `132/132` VN NFD→NFC) | C++20 `ASan+UBSan -Wall -Wextra -Werror` sạch | Chạy thực tế trên iPhone 18 Pro Max Simulator (`0.14 ms` JSI overhead). *(4-head parity `100.000%` được xác minh trên nền `aab36a7`.)*
+- **Đã có trong mã nguồn, chưa phát hành npm** (chi tiết ở [CHANGELOG](packages/react-native/CHANGELOG.md) mục `Unreleased`): Text NER nhanh hơn khoảng `3.2x`, thêm luật `review` ([ADR-009](docs/research/05-decision-log-and-escalation-criteria.md)), tự điền giới tính theo CCCD (ADR-010), nắn phẳng giấy tờ và model dòng MRZ (ADR-011), sửa lỗi quét ảnh trên bản Android bật R8.
+- **Tình trạng kiểm chứng (2026-12-26):**
+  - Tests: `59/59` ở thư mục gốc (8 suites, `TZ=UTC` & `TZ=America/New_York`), `57/57` ở `packages/react-native`; `yarn typecheck && yarn lint && yarn prepare` 0 lỗi / 0 cảnh báo.
+  - C++20: test parser, kernel và bộ đọc MRZ sạch với `ASan+UBSan`; Tokenizer C++ ↔ TS khớp `100.000%` (`984/984 msgs`, `43,041` tokens, đo trên bản `2.0.0`); 4-head parity `100.000%` xác minh trên nền `aab36a7`.
+  - App mẫu đã chạy trên iPhone 18 Pro Max Simulator và máy ảo Android 17 (Debug, Release, Release + R8).
+  - **Chưa kiểm:** điện thoại thật, giấy tờ thật, việc tải model ML Kit qua Play Store và màn quét của Google.
 - **Tình trạng repo ứng dụng LBA:** Workspace này hoàn toàn độc lập; **chưa chỉnh sửa bất kỳ file nào** trong repo ứng dụng LBA.
 
 ---
@@ -38,7 +43,14 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 
 *Trên tổng `1,040` tin (`7` bộ): **`v3.1` tăng `PEM` 6/7 bộ, giảm `FAR` 7/7 bộ, tăng `Count` 7/7 bộ (`multi_msg_paste`: `100.0%`, `Ph=0`, `Miss=0`), giảm khách ảo `Ph` từ `252 → 138` (`-45%`), giảm bỏ sót `Miss` từ `15 → 13`.***
 
-*Bảng trên là số của bản `2.0.0`. Sau tối ưu kernel, cùng model trên Apple M2 `-O3` đạt `p50`: `test_neon` `0.80 ms`, `sealed_v1` `0.29 ms`, `sealed_v2` `0.37 ms`, `multi_msg_paste` `1.88 ms`. Các luật `review` mới, luật tự điền giới tính theo CCCD và cách đo xem [ADR-009, ADR-010](docs/research/05-decision-log-and-escalation-criteria.md).*
+**Bảng trên là số của bản `2.0.0`.** Mã nguồn hiện tại dùng cùng model `v3.1`, tính gộp 7 bộ (`multi_msg_paste` đã sửa đáp án, nên không so trực tiếp với từng dòng ở bảng trên):
+
+| Bản | PEM | FAR *(thấp hơn tốt hơn)* | Cov |
+|---|---:|---:|---:|
+| `2.0.0` | `67.76%` | `6.24%` | `87.97%` |
+| Hiện tại (ADR-009 + ADR-010) | `71.53%` | `4.14%` | `86.72%` |
+
+*Độ trễ `p50` hiện tại (Apple M2, `-O3`): `test_neon` `0.80 ms`, `sealed_v1` `0.29 ms`, `sealed_v2` `0.37 ms`, `multi_msg_paste` `1.88 ms`. Cách đo và giới hạn: [ADR-009, ADR-010](docs/research/05-decision-log-and-escalation-criteria.md).*
 
 ---
 
@@ -48,7 +60,7 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 |---|---|
 | **`v1` (`1.0.x`)** *(npm hiện có `1.0.0`)* | **Text NER** nhập nhanh hành khách (Zalo/Messenger, paste nhiều tin, bảng text, GDS/PNR). |
 | **`v1-extend`** *(model `.pnr2` hoán đổi trên `1.x`)* | Bổ sung tách **thông tin liên lạc** (tên, SĐT, email) và **thông tin xuất hóa đơn** (tên công ty, MST, địa chỉ, email hóa đơn) qua cùng `loadModel()` + `parse()`. |
-| **`v2` (`2.x`, đang có trên nhánh `main`)** | **1 package duy nhất `@datacomvn/tiny-aero-ner`** gộp trọn **Text NER C++20 + import Excel `.xlsx` (`fflate`) + OCR/QR native siêu nhẹ** (Apple Vision `~0 KB` / Android ML Kit unbundled `~0.46 MB`) + parser QR/MRZ thuần TS (CCCD 2021, Căn cước 2024, hộ chiếu VN & quốc tế). |
+| **`v2` (`2.x`, đang có trên nhánh `main`)** | **1 package duy nhất `@datacomvn/tiny-aero-ner`** gộp trọn **Text NER C++20 + import Excel `.xlsx` (`fflate`) + OCR/QR native siêu nhẹ** (Apple Vision `~0 KB` / Android ML Kit unbundled `~0.46 MB`, nắn phẳng giấy tờ, model dòng MRZ `~0.6 MB`) + parser QR/MRZ thuần TS (CCCD 2021, Căn cước 2024, hộ chiếu VN & quốc tế). |
 | **`v2-extend`** *(model `.pnr2` hoán đổi trên `2.x`)* | Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn** cho luồng `v2`. |
 
 > **Chiến lược phân phối & định hướng phát triển (chốt cuối cùng):**
@@ -63,6 +75,7 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 ### 1. Gói hợp nhất trong `packages/`
 - [`AGENTS.md`](AGENTS.md) — **Quy tắc bắt buộc cho agent:** đồng bộ xuyên suốt Text NER (`cpp/`), Excel (`src/excel/`), OCR (`src/ocr/`, `ios/`, `android/`), `src/id-doc/`, và `example/`.
 - [`packages/react-native/README.md`](packages/react-native/README.md) — Thư viện duy nhất `@datacomvn/tiny-aero-ner` (**Text NER C++20 + Excel `.xlsx` + OCR/QR unbundled + `/id-doc`**).
+- [`packages/react-native/CHANGELOG.md`](packages/react-native/CHANGELOG.md) — Thay đổi theo từng bản. [`THIRD_PARTY_NOTICES.md`](packages/react-native/THIRD_PARTY_NOTICES.md) — Giấy phép của model MRZ, phải đi kèm gói npm.
 - [`packages/react-native/example/README.md`](packages/react-native/example/README.md) — App mẫu bare React Native `0.89.1` demo trọn bộ (`Text NER`, `Excel`, `OCR / ID`, `Số liệu`).
 
 ### 2. Tài liệu Nghiên cứu — Senior AI Researcher Track ([docs/research/README.md](docs/research/README.md))
@@ -70,7 +83,7 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 - [02. Kiến trúc hệ thống & Đặc tả CRF thuần TypeScript](docs/research/02-system-architecture-and-crf-spec.md)
 - [03. Bộ dữ liệu, Phương pháp sinh mẫu & Chống rò rỉ](docs/research/03-datasets-methodology-and-anti-leakage.md)
 - [04. Thực nghiệm, Benchmark & Phân tích lỗi (v0.1–v0.4)](docs/research/04-experiments-benchmarks-and-error-analysis.md)
-- [05. Nhật ký Quyết định (ADR-001 → ADR-007) & Tiêu chí nâng cấp](docs/research/05-decision-log-and-escalation-criteria.md)
+- [05. Nhật ký Quyết định (ADR-001 → ADR-011, ADR-008 ở tài liệu 08) & Tiêu chí nâng cấp](docs/research/05-decision-log-and-escalation-criteria.md)
 - [06. Track B — Nghiên cứu AI-First (`HierSepCNN_CRF` v1 INT8, Iter 1–5)](docs/research/06-track-b-neural-hiersepcnn-crf.md)
 - [07. Track A v2 — End-to-End Nitro C++20 (`parse()`, 4-head `516.8 KB` INT8)](docs/research/07-track-a-end-to-end-nitro-v2.md)
 - [08. ADR-008 — v2 Lean: OCR Companion & Excel tích hợp](docs/research/08-v2-lean-ocr-excel-spec.md)
@@ -83,7 +96,7 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 - [05. Hướng dẫn Neural AI (Track B TS & Track A Nitro C++20)](docs/dev-guide/05-track-b-neural-ai-guide.md)
 
 ### 4. Tài liệu Tích hợp & Lưu trữ Lịch sử
-- [docs/app-integration-notes.md](docs/app-integration-notes.md) — 11 điểm bắt buộc xử lý phía ứng dụng LBA trước khi tích hợp.
+- [docs/app-integration-notes.md](docs/app-integration-notes.md) — 13 điểm cần xử lý phía ứng dụng LBA khi tích hợp.
 - [docs/archive/README.md](docs/archive/README.md) — Lưu trữ các báo cáo snapshot cũ (`v0.1` → `v0.3`) và memo WSP gốc.
 
 ---

@@ -1,5 +1,7 @@
 # 01. Tổng quan Dễ hiểu về PassengerNER
 
+> **Phạm vi:** Trang này giải thích bài toán và bộ máy **thuần TypeScript** (`src/`, luật + CRF), kèm bảng điểm của bản `v0.4`. Thư viện đang phát triển cho app là `@datacomvn/tiny-aero-ner`: Text NER chạy bằng C++ trong app, có thêm import Excel và quét ảnh giấy tờ. Phần đó là mã native nên cần bản build mới, không cập nhật qua OTA. Xem [README của gói](../../packages/react-native/README.md) và [hướng dẫn 05](05-track-b-neural-ai-guide.md).
+
 ## 1. PassengerNER giải quyết nỗi đau nào của LBA?
 
 Khi bán vé máy bay trên ứng dụng **LBA**, nhân viên đại lý thường nhận tin nhắn Zalo, Messenger, bảng Excel hoặc chuỗi GDS/PNR từ khách rồi dán vào ô **Nhập nhanh hành khách (Quick Input)**.
@@ -26,7 +28,7 @@ Câu hỏi rất hay và hoàn toàn hợp lý! Hãy hình dung việc huấn lu
 - **Cập nhật nóng qua RevoPush OTA (`@revopush/react-native-code-push`)** ngay trong ngày mà không cần chờ App Store / Play Store duyệt.
 - Chạy ngon lành trên **Expo Go** để QA và Product test ngay trên điện thoại.
 
-> **Lưu ý quan trọng ở phiên bản `v0.4` hiện tại:** Engine mặc định là **`hybrid` (thuần luật thông minh, chưa bật CRF mặc định)** vì trên các bộ test hiện tại (dữ liệu giả lập), `hybrid` đã đạt độ an toàn và ổn định rất cao, trong khi CRF 47.9 KB vẫn có sẵn nút bật (`useCrf: true`) để so sánh và chuẩn bị cho ngày có dữ liệu khách hàng thật.
+> **Lưu ý quan trọng ở phiên bản `v0.4`:** Engine mặc định là **`hybrid` (thuần luật thông minh, chưa bật CRF mặc định)** vì trên các bộ test hiện tại (dữ liệu giả lập), `hybrid` đã đạt độ an toàn và ổn định rất cao, trong khi CRF 47.9 KB vẫn có sẵn nút bật (`useCrf: true`) để so sánh và chuẩn bị cho ngày có dữ liệu khách hàng thật.
 
 ---
 
@@ -60,7 +62,7 @@ flowchart LR
 
 ---
 
-## 5. Điểm số hiện tại (`v0.4`, commit `3cfc7bf`)
+## 5. Điểm số của bản `v0.4` (commit `3cfc7bf`)
 
 > [!IMPORTANT]
 > **Nhắc nhở trung thực:** Mọi bảng điểm dưới đây được đo trên **dữ liệu giả lập / do AI soạn** (chưa có tin nhắn khách hàng thật đã xin phép). Kết quả đã áp dụng chế độ chấm khắt khe **tính phạt toàn bộ hành khách ảo** vào tỷ lệ điền sai (`FAR`).
