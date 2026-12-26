@@ -84,33 +84,33 @@ export function AiInfoTab() {
 
       <BarMetric
         label="test_neon · ValPEM (100 tin Zalo)"
-        hint="0 heuristic: PEM 73.8% (v1: 68.1%), ValPEM 84.8% (v1: 77.0%, Hybrid: 80.6%), p50 = 2.72 ms (-O3)."
+        hint="PEM 75.4% (v1: 68.1%), ValPEM 83.8% (v1: 77.0%, Hybrid: 80.6%), p50 = 0.80 ms (Mac M2, -O3)."
         hybrid={80.6}
-        neural={84.8}
+        neural={83.8}
       />
       <BarMetric
         label="sealed_v1 · ValPEM (300 tin)"
-        hint="0 heuristic: PEM 56.3% (v1: 49.6%), ValPEM 86.9% (v1: 77.3%), Count 95.0%, p50 = 0.93 ms (-O3)."
+        hint="PEM 60.6% (v1: 49.6%), ValPEM 87.8% (v1: 77.3%), Count 96.0%, p50 = 0.29 ms (Mac M2, -O3)."
         hybrid={91.2}
-        neural={86.9}
+        neural={87.8}
       />
       <BarMetric
         label="sealed_v2 · PEM (300 tin)"
-        hint="0 heuristic: PEM 67.3% (+5.8 pp vs Hybrid, +12.6 pp vs v1), ValPEM 85.8%, p50 = 1.24 ms (-O3)."
+        hint="PEM 72.2% (v1: 54.7%, Hybrid: 61.6%), ValPEM 87.8%, p50 = 0.37 ms (Mac M2, -O3)."
         hybrid={61.6}
-        neural={67.3}
+        neural={72.2}
       />
       <BarMetric
         label="multi_msg_paste · PEM (120 mẫu đa tin)"
-        hint="0 heuristic: PEM 75.9% (+18.8 pp vs v1), ValPEM 83.5%, p50 = 6.41 ms (-O3)."
-        hybrid={51.8}
-        neural={75.9}
+        hint="Đáp án mẫu đã sửa: PEM 94.4% (Hybrid: 58.3%), ValPEM 95.5%, p50 = 1.88 ms (Mac M2, -O3)."
+        hybrid={58.3}
+        neural={94.4}
       />
       <BarMetric
         label="neon_hard_cases · ValPEM (80 case mù khó)"
-        hint="0 heuristic: PEM 56.6%, ValPEM 73.7% (v1: 74.3%, Hybrid: 70.3%)."
+        hint="PEM 51.4%, ValPEM 70.3% (v1: 74.3%, Hybrid: 70.3%)."
         hybrid={70.3}
-        neural={73.7}
+        neural={70.3}
       />
 
       <View style={styles.infoCard}>
@@ -125,11 +125,11 @@ export function AiInfoTab() {
           <Text style={styles.mono}>docType</Text> (CCCD/PASSPORT).
         </Text>
         <Text style={styles.infoText}>
-          • <Text style={styles.bold}>Độ trễ Native C++20 (-O3 arm64):</Text>{' '}
-          <Text style={styles.mono}>p50 = 0.93 ms</Text> (sealed_v1),{' '}
-          <Text style={styles.mono}>1.24 ms</Text> (sealed_v2),{' '}
-          <Text style={styles.mono}>2.72 ms</Text> (test_neon). Bản Debug{' '}
-          <Text style={styles.mono}>-O0</Text> trên iOS Simulator ~21–49 ms.
+          • <Text style={styles.bold}>Độ trễ Native C++20 (Mac M2, -O3):</Text>{' '}
+          <Text style={styles.mono}>p50 = 0.29 ms</Text> (sealed_v1),{' '}
+          <Text style={styles.mono}>0.37 ms</Text> (sealed_v2),{' '}
+          <Text style={styles.mono}>0.80 ms</Text> (test_neon). Bản Debug chậm
+          hơn nhiều; chưa đo trên điện thoại thật.
         </Text>
         <Text style={styles.infoText}>
           • <Text style={styles.bold}>Chỉ giữ toán xác thực trong C++20:</Text>{' '}

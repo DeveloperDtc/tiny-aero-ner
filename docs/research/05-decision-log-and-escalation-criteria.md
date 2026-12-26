@@ -54,6 +54,26 @@
   - **Độ trễ & An toàn:** `-O3` arm64 `p50 = 0.93 – 6.44 ms`, JSI overhead `0.14 ms` trên iOS Simulator; ASan + UBSan `-Wall -Wextra -Werror` sạch (nền tảng `aab36a7` đạt 4-head parity `100.000%` & Gemini 4 Neon R3 `PASS`).
 - **Rủi ro mở & lý do chưa bỏ `Rule v0.5`:** vẫn chỉ đo trên dữ liệu giả lập (`0` tin nhắn đại lý thật). Xem chi tiết tại [07-track-a-end-to-end-nitro-v2.md](07-track-a-end-to-end-nitro-v2.md).
 
+### ADR-009: Ưu tiên giảm trường tự chấp nhận sai, chấp nhận hỏi lại nhiều hơn (Text NER C++)
+- **Trạng thái:** Đề xuất trên nhánh `perf/pnr2-kernel-and-review-rules`. Model `v3.1` giữ nguyên, không train lại.
+- **Quyết định:** Năm luật xác định trong `NativeParser.cpp`, chỉ đổi trạng thái chứ không đổi giá trị, không dùng từ khóa ngôn ngữ:
+  1. Danh xưng trẻ em chung đi với ngày sinh dưới 2 tuổi thì nhận `INF`.
+  2. Dán theo cột thì `COLUMN_PASTE_REVIEW`.
+  3. CMND 9 số luôn `review` (`CMND_NO_LONGER_VALID`), đồng bộ với bộ đọc OCR.
+  4. `P` + chữ + 7–8 số luôn `review`, kèm cách đọc bỏ chữ `P`.
+  5. Tên không có ngày sinh và giấy tờ thì `review`, nếu khách khác cùng tin có dữ liệu.
+- **Bằng chứng (7 bộ, `1,040` tin, `scripts/evaluate.ts`, `multi_msg_paste` đã sửa đáp án):**
+
+| Bản | PEM | FAR | Cov |
+|---|---:|---:|---:|
+| `2.0.0` | `67.76%` | `6.24%` (`595`) | `87.97%` |
+| Luật 1–2 | `71.00%` | `4.67%` (`432`) | `86.65%` |
+| Luật 1–5 | `69.89%` | `3.92%` (`357`) | `85.96%` |
+
+- **Đánh đổi:** Luật 3–5 bớt `75` trường sai, nhưng `70` trường đúng phải hỏi lại và `PEM` giảm `1.1 pp`. Phần giảm chủ yếu do đáp án mẫu vẫn coi CMND 9 số là hợp lệ.
+- **Sửa dữ liệu đo:** `multi_msg_paste.jsonl` được sinh từ bản cũ của `scripts/build-multi-msg-eval.ts`: `20` tin có nhãn giấy tờ mâu thuẫn với số, và tên có dấu nháy viết khác các bộ còn lại. Đã sửa cách viết tên và sinh lại, nên số của bộ này không so trực tiếp được với các bảng cũ.
+- **Hạn chế:** Các luật được chọn sau khi xem lỗi trên chính các bộ này, và toàn bộ vẫn là dữ liệu tổng hợp. Cần tin nhắn thật để xác nhận.
+
 ---
 
 ## 2. Tiêu chí nâng cấp có điều kiện (Pre-Registered Escalation Criteria)
