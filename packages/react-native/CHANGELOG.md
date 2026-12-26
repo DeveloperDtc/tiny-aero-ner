@@ -6,6 +6,7 @@ All notable changes to `@datacomvn/tiny-aero-ner` are documented in this file.
 
 ### Changed
 - **Text NER speed:** the pointwise layers of the SepCNN blocks (about 90% of inference time) now use weights packed at load time, 128-bit vectors (NEON/SSE via Clang vector extensions, no intrinsics) and a vectorized GELU. Outputs are unchanged on the 1,040 benchmark messages for both the v1 and v2 models (largest confidence difference `1.5e-4`), and memory after `loadModel()` is unchanged. Measured `~2.6x` faster on an x86-64 server at `-O2`; not measured on a phone yet.
+- **Text NER speed, second step:** on arm64 the kernel now takes four tokens per pass, and the character encoder uses the same packed kernels. Together with the step above, `-O3` on an Apple M2 goes from `2.67` to `0.80 ms` (`test_neon` p50) and from `6.27` to `1.88 ms` (`multi_msg_paste` p50), about `3.2x`. Outputs are again unchanged for both models (largest confidence difference `1.9e-4`).
 
 ### Fixed
 - **Text NER passenger type:** a general child title (`bé`, `em bé`, `Mstr`, `Miss`, `CHD`) next to a DOB under 2 years no longer raises `PAX_TYPE_AGE_MISMATCH`; the DOB decides and `type` is accepted as `INF`. `INF` with an older DOB and adult/child contradictions still go to review. The Excel reader is unchanged: its explicit type column must still match the DOB.

@@ -818,7 +818,7 @@ inline void linearRowDyn(const float* __restrict x,
 }
 
 // ----------------------------------------------------------------------------
-// Packed pointwise kernels for the SepCNN blocks (~90% of inference time).
+// Packed linear kernels for the SepCNN blocks (~90% of inference time) and the character encoder.
 //
 // Weights are stored in panels of PANEL_WIDTH outputs so that each input value is broadcast over one
 // contiguous strip of weights. 128-bit vector extensions (Clang/GCC) map to NEON on arm and SSE on
@@ -827,6 +827,7 @@ inline void linearRowDyn(const float* __restrict x,
 // ----------------------------------------------------------------------------
 
 constexpr size_t PANEL_WIDTH = 16;
+constexpr size_t CHAR_PAD = 2;         // zero rows on each side of the characters (conv5 needs two)
 constexpr size_t POINTWISE_BATCH = 16; // tokens per batch; keeps both scratch buffers in L1/L2
 
 constexpr size_t roundUpToPanel(size_t n) noexcept {
@@ -909,6 +910,39 @@ inline void linearPanel2(const float* __restrict xA,
   accB.store(outB);
 }
 
+#if defined(__aarch64__)
+/**
+ * Four input rows per pass (24 of the 32 vector registers). Two rows leave half of the multiply-add units
+ * of a wide arm64 core idle. 32-bit arm and x86 only have 16 registers, so they stay on linearPanel2.
+ */
+inline void linearPanel4(const float* __restrict x,
+                         size_t xStride,
+                         const float* __restrict panel,
+                         const float* __restrict b,
+                         size_t inDim,
+                         float* __restrict out,
+                         size_t outStride) noexcept {
+  const float* __restrict x1 = x + xStride;
+  const float* __restrict x2 = x1 + xStride;
+  const float* __restrict x3 = x2 + xStride;
+  PanelAcc acc0(b), acc1(b), acc2(b), acc3(b);
+  for (size_t i = 0; i < inDim; ++i, panel += PANEL_WIDTH) {
+    const F32x4 w0 = loadF32x4(panel), w1 = loadF32x4(panel + 4);
+    const F32x4 w2 = loadF32x4(panel + 8), w3 = loadF32x4(panel + 12);
+    const F32x4 a = splatF32x4(x[i]), c = splatF32x4(x1[i]);
+    const F32x4 d = splatF32x4(x2[i]), e = splatF32x4(x3[i]);
+    acc0.v0 += a * w0; acc0.v1 += a * w1; acc0.v2 += a * w2; acc0.v3 += a * w3;
+    acc1.v0 += c * w0; acc1.v1 += c * w1; acc1.v2 += c * w2; acc1.v3 += c * w3;
+    acc2.v0 += d * w0; acc2.v1 += d * w1; acc2.v2 += d * w2; acc2.v3 += d * w3;
+    acc3.v0 += e * w0; acc3.v1 += e * w1; acc3.v2 += e * w2; acc3.v3 += e * w3;
+  }
+  acc0.store(out);
+  acc1.store(out + outStride);
+  acc2.store(out + 2 * outStride);
+  acc3.store(out + 3 * outStride);
+}
+#endif
+
 /**
  * out[r] = W * x[r] + b for `rows` rows. `packed` comes from packPanels(); `b` and every output row
  * hold roundUpToPanel(outDim) floats.
@@ -925,6 +959,11 @@ inline void linearPacked(const float* __restrict x,
   for (size_t o = 0; o < outStride; o += PANEL_WIDTH) {
     const float* panel = packed + o * inDim;
     size_t r = 0;
+#if defined(__aarch64__)
+    for (; r + 4 <= rows; r += 4) {
+      linearPanel4(x + r * xStride, xStride, panel, b + o, inDim, out + r * outStride + o, outStride);
+    }
+#endif
     for (; r + 2 <= rows; r += 2) {
       const float* xRow = x + r * xStride;
       float* outRow = out + r * outStride + o;
@@ -972,40 +1011,6 @@ inline void geluInplace(float* arr, size_t len) noexcept {
   }
 }
 
-inline void conv1dGeluDyn(const float* __restrict x,
-                          size_t len,
-                          size_t inC,
-                          size_t outC,
-                          size_t k,
-                          const float* __restrict wTransposed,
-                          const float* __restrict b,
-                          float* __restrict out,
-                          size_t outLen) noexcept {
-  const int pad = static_cast<int>((k - 1) >> 1U);
-  const size_t limit = std::min(len, outLen);
-  for (size_t t = 0; t < limit; ++t) {
-    float* __restrict tOut = out + t * outC;
-    for (size_t o = 0; o < outC; ++o) {
-      float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f, tail = b[o];
-      const float* __restrict woBase = wTransposed + o * k * inC;
-      for (size_t j = 0; j < k; ++j) {
-        const int srcT = static_cast<int>(t) + static_cast<int>(j) - pad;
-        if (srcT >= 0 && static_cast<size_t>(srcT) < len) {
-          const float* __restrict xRow = x + static_cast<size_t>(srcT) * inC;
-          const float* __restrict wRow = woBase + j * inC;
-          size_t c = 0;
-          for (; c + 4 <= inC; c += 4) {
-            s0 += xRow[c] * wRow[c]; s1 += xRow[c + 1] * wRow[c + 1];
-            s2 += xRow[c + 2] * wRow[c + 2]; s3 += xRow[c + 3] * wRow[c + 3];
-          }
-          for (; c < inC; ++c) tail += xRow[c] * wRow[c];
-        }
-      }
-      tOut[o] = gelu(tail + ((s0 + s1) + (s2 + s3)));
-    }
-  }
-}
-
 inline void depthwiseConv1dDilatedDyn(const float* __restrict x,
                                       size_t seqT,
                                       size_t dim,
@@ -1046,6 +1051,7 @@ inline void spanReprDyn(const float* __restrict h,
   }
 }
 
+/** [outC, inC, k] -> [outC, k * inC]: a convolution is then linearPacked() over overlapping windows. */
 std::vector<float> transposeConv1dWeight(const std::vector<float>& w,
                                          size_t outC,
                                          size_t inC,
@@ -1206,11 +1212,14 @@ void Pnr2Engine::Workspace::ensureSeqCapacity(size_t seqLen, const ModelConfig& 
   if (alpha.size() < bioSize) alpha.resize(bioSize);
   if (beta.size() < bioSize) beta.resize(bioSize);
   if (blankPrefix.size() < seqLen + 1) blankPrefix.resize(seqLen + 1);
-  if (c3Out.size() < MAX_CHARS_PER_TOKEN * cfg.charHidden) c3Out.resize(MAX_CHARS_PER_TOKEN * cfg.charHidden);
-  if (c5Out.size() < MAX_CHARS_PER_TOKEN * cfg.charHidden) c5Out.resize(MAX_CHARS_PER_TOKEN * cfg.charHidden);
+  const size_t charOutSize = MAX_CHARS_PER_TOKEN * roundUpToPanel(cfg.charHidden);
+  if (c3Out.size() < charOutSize) c3Out.resize(charOutSize);
+  if (c5Out.size() < charOutSize) c5Out.resize(charOutSize);
   if (pooled.size() < cfg.charHidden * 4) pooled.resize(cfg.charHidden * 4);
-  if (inCat.size() < cfg.tokCharOut + TOKEN_META_DIM) inCat.resize(cfg.tokCharOut + TOKEN_META_DIM);
-  if (xPre.size() < cfg.dim) xPre.resize(cfg.dim);
+  const size_t inCatSize = roundUpToPanel(cfg.tokCharOut) + TOKEN_META_DIM;
+  const size_t xPreSize = roundUpToPanel(cfg.dim);
+  if (inCat.size() < inCatSize) inCat.resize(inCatSize);
+  if (xPre.size() < xPreSize) xPre.resize(xPreSize);
   const size_t pw1Size = POINTWISE_BATCH * roundUpToPanel(cfg.blockHidden);
   const size_t pw2Size = POINTWISE_BATCH * roundUpToPanel(cfg.dim);
   if (pw1Out.size() < pw1Size) pw1Out.resize(pw1Size);
@@ -1400,12 +1409,19 @@ bool Pnr2Engine::loadModel(const uint8_t* data, size_t size) {
   if (!take("char_enc.conv3.bias", cfg.charHidden, next.c3B)) return false;
   if (!take("char_enc.conv5.weight", cfg.charHidden * CHAR_DIM * 5, c5Raw)) return false;
   if (!take("char_enc.conv5.bias", cfg.charHidden, next.c5B)) return false;
-  next.c3W = transposeConv1dWeight(c3Raw, cfg.charHidden, CHAR_DIM, 3);
-  next.c5W = transposeConv1dWeight(c5Raw, cfg.charHidden, CHAR_DIM, 5);
-  if (!take("char_enc.proj.weight", cfg.tokCharOut * (cfg.charHidden * 4), next.cProjW)) return false;
+  next.c3W = packPanels(transposeConv1dWeight(c3Raw, cfg.charHidden, CHAR_DIM, 3), 3 * CHAR_DIM, cfg.charHidden);
+  next.c5W = packPanels(transposeConv1dWeight(c5Raw, cfg.charHidden, CHAR_DIM, 5), 5 * CHAR_DIM, cfg.charHidden);
+  next.c3B.resize(roundUpToPanel(cfg.charHidden), 0.0f);
+  next.c5B.resize(roundUpToPanel(cfg.charHidden), 0.0f);
+  std::vector<float> projRaw;
+  if (!take("char_enc.proj.weight", cfg.tokCharOut * (cfg.charHidden * 4), projRaw)) return false;
+  next.cProjW = packPanels(projRaw, cfg.charHidden * 4, cfg.tokCharOut);
   if (!take("char_enc.proj.bias", cfg.tokCharOut, next.cProjB)) return false;
-  if (!take("in_proj.weight", cfg.dim * (cfg.tokCharOut + TOKEN_META_DIM), next.inProjW)) return false;
+  next.cProjB.resize(roundUpToPanel(cfg.tokCharOut), 0.0f);
+  if (!take("in_proj.weight", cfg.dim * (cfg.tokCharOut + TOKEN_META_DIM), projRaw)) return false;
+  next.inProjW = packPanels(projRaw, cfg.tokCharOut + TOKEN_META_DIM, cfg.dim);
   if (!take("in_proj.bias", cfg.dim, next.inProjB)) return false;
+  next.inProjB.resize(roundUpToPanel(cfg.dim), 0.0f);
   if (!take("in_norm.weight", cfg.dim, next.inNormW)) return false;
   if (!take("in_norm.bias", cfg.dim, next.inNormB)) return false;
 
@@ -1600,7 +1616,9 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
   uint8_t modBuf[MAX_CHARS_PER_TOKEN];
   uint8_t toneBuf[MAX_CHARS_PER_TOKEN];
   uint8_t scriptBuf[MAX_CHARS_PER_TOKEN];
-  float charBuf[MAX_CHARS_PER_TOKEN * CHAR_DIM];
+  float charPadded[(MAX_CHARS_PER_TOKEN + 2 * CHAR_PAD) * CHAR_DIM] = {};
+  float* const charBuf = charPadded + CHAR_PAD * CHAR_DIM;
+  const size_t charStride = roundUpToPanel(cfg.charHidden);
   float* c3Out = scratch_.c3Out.data();
   float* c5Out = scratch_.c5Out.data();
   float* pooled = scratch_.pooled.data();
@@ -1668,10 +1686,12 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
       dst[25] = weights_.embScript[scOff + 1];
     }
 
-    conv1dGeluDyn(charBuf, MAX_CHARS_PER_TOKEN, CHAR_DIM, cfg.charHidden, 3,
-                  weights_.c3W.data(), weights_.c3B.data(), c3Out, L);
-    conv1dGeluDyn(charBuf, MAX_CHARS_PER_TOKEN, CHAR_DIM, cfg.charHidden, 5,
-                  weights_.c5W.data(), weights_.c5B.data(), c5Out, L);
+    linearPacked(charBuf - CHAR_DIM, CHAR_DIM, L, weights_.c3W.data(), weights_.c3B.data(),
+                 3 * CHAR_DIM, cfg.charHidden, c3Out);
+    linearPacked(charBuf - 2 * CHAR_DIM, CHAR_DIM, L, weights_.c5W.data(), weights_.c5B.data(),
+                 5 * CHAR_DIM, cfg.charHidden, c5Out);
+    geluInplace(c3Out, L * charStride);
+    geluInplace(c5Out, L * charStride);
 
     const float invL = 1.0f / static_cast<float>(L);
     for (size_t c = 0; c < cfg.charHidden; ++c) {
@@ -1680,8 +1700,8 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
       float mx5 = -std::numeric_limits<float>::infinity();
       float s5 = 0.0f;
       for (size_t i = 0; i < L; ++i) {
-        const float v3 = c3Out[i * cfg.charHidden + c];
-        const float v5 = c5Out[i * cfg.charHidden + c];
+        const float v3 = c3Out[i * charStride + c];
+        const float v5 = c5Out[i * charStride + c];
         if (v3 > mx3) mx3 = v3;
         if (v5 > mx5) mx5 = v5;
         s3 += v3;
@@ -1693,7 +1713,7 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
       pooled[cfg.charHidden * 3 + c] = s5 * invL;
     }
 
-    linearRowDyn(pooled, weights_.cProjW.data(), weights_.cProjB.data(),
+    linearPacked(pooled, 0, 1, weights_.cProjW.data(), weights_.cProjB.data(),
                  cfg.charHidden * 4, cfg.tokCharOut, inCat);
 
     // 16-dim Token Meta encoder
@@ -1713,7 +1733,7 @@ bool Pnr2Engine::inferTokens(const std::vector<TokenInput>& tokens,
     metaOut[14] = tok.spaceBefore ? 1.0f : 0.0f;
     metaOut[15] = tok.spaceAfter ? 1.0f : 0.0f;
 
-    linearRowDyn(inCat, weights_.inProjW.data(), weights_.inProjB.data(),
+    linearPacked(inCat, 0, 1, weights_.inProjW.data(), weights_.inProjB.data(),
                  cfg.tokCharOut + TOKEN_META_DIM, cfg.dim, xPre);
     layerNormRow(xPre, weights_.inNormW.data(), weights_.inNormB.data(), cfg.dim,
                  scratch_.x.data() + t * cfg.dim);

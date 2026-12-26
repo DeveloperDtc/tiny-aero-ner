@@ -60,7 +60,29 @@ int runKernelTests() {
     }
   }
 
-  // 2. geluInplace == gelu over the useful range, plus far tails
+  // 2. transposeConv1dWeight + linearPacked over sliding windows == plain 1-D convolution with zero padding
+  for (const size_t k : {size_t(3), size_t(5)}) {
+    const size_t inC = 26, outC = 24, len = 16, pad = (k - 1) / 2;
+    const std::vector<float> w = randomVec(outC * inC * k); // [outC, inC, k]
+    const std::vector<float> packed = packPanels(transposeConv1dWeight(w, outC, inC, k), k * inC, outC);
+    std::vector<float> b = randomVec(outC);
+    b.resize(roundUpToPanel(outC), 0.0f);
+    std::vector<float> x((len + 2 * pad) * inC, 0.0f);
+    for (size_t i = pad * inC; i < (pad + len) * inC; ++i) x[i] = dist(rng);
+    std::vector<float> got(len * roundUpToPanel(outC));
+    linearPacked(x.data(), inC, len, packed.data(), b.data(), k * inC, outC, got.data());
+    for (size_t t = 0; t < len; ++t) {
+      for (size_t o = 0; o < outC; ++o) {
+        float want = b[o];
+        for (size_t c = 0; c < inC; ++c) {
+          for (size_t j = 0; j < k; ++j) want += w[(o * inC + c) * k + j] * x[(t + j) * inC + c];
+        }
+        CHECK(std::fabs(got[t * roundUpToPanel(outC) + o] - want) < 2e-5f, "packed convolution mismatch");
+      }
+    }
+  }
+
+  // 3. geluInplace == gelu over the useful range, plus far tails
   std::vector<float> xs;
   for (float v = -12.0f; v <= 12.0f; v += 0.001f) xs.push_back(v);
   for (const float v : {-1e6f, -100.0f, -0.0f, 0.0f, 100.0f, 1e6f}) xs.push_back(v);
