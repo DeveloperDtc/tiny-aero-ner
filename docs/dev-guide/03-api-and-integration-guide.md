@@ -111,7 +111,7 @@ Mỗi trường trong `passenger.fields` đều có kiểu `FieldResult<T>`:
 | **Giấy tờ (CCCD / Hộ chiếu)** | `BARE_P_PASSPORT_AMBIGUOUS` | Mã `P...` không kèm nhãn hộ chiếu: không rõ `P` là ký hiệu LBA hay chữ đầu thật của hộ chiếu. Cho chọn giữa `value` và `alternatives[0]`. Bản C++ gắn cờ này cho mã `P` + chữ + 7–8 số (`PB1234567`), kể cả khi có nhãn, và giữ nguyên mã gốc ở `value`. |
 | | `CCCD_DOB_MISMATCH` | Năm sinh trong số CCCD 12 số **khác** năm sinh ghi bên cạnh (cả `birthday` và `documentCode` đều bị đẩy sang `review`). |
 | | `CCCD_GENDER_MISMATCH` | Giới tính mã hóa trong CCCD mâu thuẫn với danh xưng (`Mr`/`Ms`/`Nam`/`Nữ`). |
-| | `CCCD_INFERRED_GENDER` | Văn bản không ghi giới tính; hệ thống chỉ **gợi ý** giới tính suy từ CCCD để nhân viên xác nhận. |
+| | `CCCD_INFERRED_GENDER` | Văn bản không ghi giới tính và số CCCD đang cần kiểm tra, nên giới tính suy từ số đó chỉ là **gợi ý**. Khi số CCCD được chấp nhận, giới tính được điền luôn (`accepted`, `source: 'cccd'`) và không có mã này. |
 | | `CCCD_UNKNOWN_PROVINCE` | 3 số đầu của CCCD nằm ngoài dải mã tỉnh `001–096`. |
 | | `CCCD_LEADING_ZERO_LOST` | CCCD còn 10–11 chữ số (thường do Excel xóa số `0` đầu). Xem `alternatives[0]` đã bù đủ 12 số. |
 | | `CMND_UNCUED_REVIEW` | Chuỗi 9 chữ số không có nhãn `CMND`/`CCCD` đi kèm. |

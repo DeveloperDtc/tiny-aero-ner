@@ -645,7 +645,15 @@ function parseSingleChunkNeural(
         reasons: gReasons,
       };
     } else if (cccdGender) {
-      fields.gender = { status: 'review', value: cccdGender, source: 'cccd', confidence: 0.7, span: docRawSpan, reasons: ['CCCD_INFERRED_GENDER'] };
+      const docAccepted = fields.documentCode.status === 'accepted';
+      fields.gender = {
+        status: docAccepted ? 'accepted' : 'review',
+        value: cccdGender,
+        source: 'cccd',
+        confidence: docAccepted ? fields.documentCode.confidence : 0.7,
+        span: docRawSpan,
+        reasons: docAccepted ? [] : ['CCCD_INFERRED_GENDER'],
+      };
     }
 
     // 5. Hard LBA age bounds + boundary & mismatch validators (mirrors `src/validate.ts`!)

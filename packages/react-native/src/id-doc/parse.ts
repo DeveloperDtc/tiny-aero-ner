@@ -1,5 +1,6 @@
 import {
   foldAsciiLettersUpper,
+  genderFromCccd,
   getDefaultTodayIso,
   inferPassengerType,
   parseIsoDate,
@@ -347,7 +348,11 @@ function buildPassengerFromQrAndMrz(
   const givenName = qr ? qr.givenName : mrz!.givenName;
   const originalFullName = qr?.originalFullName;
   const birthday = qr?.birthday ?? mrz?.birthday;
-  const gender = qr?.gender ?? mrz?.gender;
+  // The missing-sex reason stays, so a gender taken from the number is still `review`.
+  const gender =
+    qr?.gender ??
+    mrz?.gender ??
+    (documentType === 'CCCD' ? genderFromCccd(documentCode) : undefined);
   const issuingCountry = mrz?.issuingCountry;
 
   const printedMeta = sanitizePrintedDates(rawPrintedMeta, birthday, todayIso);
@@ -479,6 +484,8 @@ function buildPassengerFromPrinted(
     ...(printedExpiryExpired ? (['MRZ_EXPIRED'] as const) : []),
   ]);
 
+  const gender = printed.gender ?? genderFromCccd(printed.documentCode);
+
   const passengerData: Omit<IdDocPassenger, 'fields'> = {
     fullName: printed.fullName,
     ...(printed.surname !== undefined ? { surname: printed.surname } : {}),
@@ -486,7 +493,7 @@ function buildPassengerFromPrinted(
       ? { givenName: printed.givenName }
       : {}),
     originalFullName: printed.originalFullName,
-    ...(printed.gender !== undefined ? { gender: printed.gender } : {}),
+    ...(gender !== undefined ? { gender } : {}),
     ...(passengerType !== undefined ? { passengerType } : {}),
     ...(printed.birthday !== undefined ? { birthday: printed.birthday } : {}),
     documentType: 'CCCD',

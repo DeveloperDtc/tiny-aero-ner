@@ -38,7 +38,7 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 
 *Trên tổng `1,040` tin (`7` bộ): **`v3.1` tăng `PEM` 6/7 bộ, giảm `FAR` 7/7 bộ, tăng `Count` 7/7 bộ (`multi_msg_paste`: `100.0%`, `Ph=0`, `Miss=0`), giảm khách ảo `Ph` từ `252 → 138` (`-45%`), giảm bỏ sót `Miss` từ `15 → 13`.***
 
-*Bảng trên là số của bản `2.0.0`. Sau tối ưu kernel, cùng model trên Apple M2 `-O3` đạt `p50`: `test_neon` `0.80 ms`, `sealed_v1` `0.29 ms`, `sealed_v2` `0.37 ms`, `multi_msg_paste` `1.88 ms`. Các luật `review` mới và cách đo xem [ADR-009](docs/research/05-decision-log-and-escalation-criteria.md).*
+*Bảng trên là số của bản `2.0.0`. Sau tối ưu kernel, cùng model trên Apple M2 `-O3` đạt `p50`: `test_neon` `0.80 ms`, `sealed_v1` `0.29 ms`, `sealed_v2` `0.37 ms`, `multi_msg_paste` `1.88 ms`. Các luật `review` mới, luật tự điền giới tính theo CCCD và cách đo xem [ADR-009, ADR-010](docs/research/05-decision-log-and-escalation-criteria.md).*
 
 ---
 
@@ -93,7 +93,7 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 ```bash
 # Lõi nghiên cứu & Rule v0.5
 npm run typecheck                                              # Kiểm tra TypeScript strict
-TZ=UTC npm test && TZ=America/New_York npm test                # 58/58 tests trên 2 múi giờ
+TZ=UTC npm test && TZ=America/New_York npm test                # 59/59 tests trên 2 múi giờ
 npm run eval -- --set data/realistic/test_neon.jsonl --compare --slices
 npm run bench && npm run check:hermes
 

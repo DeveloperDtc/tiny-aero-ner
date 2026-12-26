@@ -132,11 +132,24 @@ describe('Domain edge cases (Round 2 consensus rules)', () => {
 
     const r2 = parsePassengers('Lê Văn Nam 19/07/1991 031091334455', OPTS);
     assert.equal(r2.passengers[0].data.fullName, 'LE VAN NAM');
-    assert.equal(r2.passengers[0].fields.gender.status, 'review'); // suggested from CCCD only!
+    assert.equal(r2.passengers[0].data.gender, 'M'); // from the CCCD number, not from the word "Nam"
     assert.equal(r2.passengers[0].fields.gender.source, 'cccd');
 
     const r3 = parsePassengers('Phạm Thanh Nữ 14/02/1994 092194556677', OPTS);
     assert.equal(r3.passengers[0].data.fullName, 'PHAM THANH NU');
+  });
+
+  it('takes a missing gender from the CCCD only when the CCCD itself is accepted', () => {
+    const table = (dob: string) => `Họ tên\tNgày sinh\tCCCD\nLê Văn Hùng\t${dob}\t031091334455`;
+    for (const text of ['Lê Văn Hùng 19/07/1991 031091334455', table('19/07/1991')]) {
+      const { gender } = parsePassengers(text, OPTS).passengers[0].fields;
+      assert.deepEqual([gender.status, gender.value, gender.source], ['accepted', 'M', 'cccd']);
+    }
+    for (const text of ['Lê Văn Hùng 19/07/1985 031091334455', table('19/07/1985')]) {
+      const { gender } = parsePassengers(text, OPTS).passengers[0].fields;
+      assert.deepEqual([gender.status, gender.value], ['review', 'M']);
+      assert.ok(gender.reasons.includes('CCCD_INFERRED_GENDER'));
+    }
   });
 
   it('flags CCCD gender and birth-year mismatch for review', () => {

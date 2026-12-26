@@ -59,7 +59,7 @@ const safeRes = applyDisagreementGuard(ruleRes, aiRes);
 - **Xem số liệu mới nhất ngay trên terminal (tổng `980` mẫu / `1,762` khách):**
 
 ```bash
-npm test                                                                          # 58 tests (8 suites)
+npm test                                                                          # 59 tests (8 suites)
 node scripts/evaluate.ts --set test_neon --neural --compare --guard               # 100 tin Zalo
 node scripts/evaluate.ts --set sealed_v2 --neural --compare --guard               # 300 tin khó
 node scripts/evaluate.ts --set sealed --neural --compare --guard                  # 300 tin sealed v1

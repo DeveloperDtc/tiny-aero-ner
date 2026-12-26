@@ -290,3 +290,15 @@ export function inspectCccdNumber(code: string): CccdInspection {
   const birthYear = 1900 + Math.floor(centuryGender / 2) * 100 + yy;
   return { validFormat: true, validProvince, gender, birthYear };
 }
+
+/**
+ * Gender encoded in a 12-digit CCCD number, for documents that do not state it.
+ * Century digits 4-9 (people born after 2099) and unknown provinces return `undefined`.
+ */
+export function genderFromCccd(
+  code: string | undefined
+): IdDocGender | undefined {
+  if (code === undefined || !/^\d{3}[0-3]\d{8}$/.test(code)) return undefined;
+  const info = inspectCccdNumber(code);
+  return info.validProvince ? info.gender : undefined;
+}

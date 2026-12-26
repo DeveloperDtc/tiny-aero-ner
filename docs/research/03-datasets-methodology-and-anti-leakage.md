@@ -28,7 +28,7 @@ Lược đồ chuẩn (`DatasetRecord` và `EvalPassengerGold` trong `src/types.
 1. **Nguyên tắc văn bản tường minh (Explicit-Evidence Only):**
    - Gold **chỉ** gán trường mà văn bản nêu rõ hoặc suy ra xác định theo luật nghiệp vụ.
    - Không gán `gender` nếu văn bản chỉ ghi `Bé`, `Trẻ em`, `Em bé`, `Con`, `INF` mà không có từ chỉ giới tính (`trai`/`gái`, `MSTR`/`MISS`, `Nam`/`Nữ`).
-   - Không tự suy `gender` thành `accepted` từ 12 số CCCD — nếu không có danh xưng tường minh, hệ thống phải để `gender` ở trạng thái `review` (`CCCD_INFERRED_GENDER`).
+   - Khi không có danh xưng, `gender` suy từ 12 số CCCD theo trạng thái của chính số đó (ADR-010). Các bộ dữ liệu hiện có gán nhãn theo quy tắc cũ (`gender` luôn `review`) không đồng nhất; chưa sửa nhãn, xem cách tính ở ADR-010.
 2. **Quy tắc tiền tố `P` trên hộ chiếu:**
    - Có nhãn hộ chiếu (`HC:`, `PP:`, `Passport:`, `Hộ chiếu:`): giữ nguyên mã hộ chiếu verbatim (kể cả chữ `P` đầu nếu có).
    - Không có nhãn và rơi vào mẫu mơ hồ `P\d{7,8}` hoặc `P[A-Z]\d{7}`: kỳ vọng trạng thái `review` (`BARE_P_PASSPORT_AMBIGUOUS`) chứ không silent accept.

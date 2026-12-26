@@ -272,13 +272,14 @@ export function validateAndBuildPassenger(
     const gStatus: 'accepted' | 'review' = gReasons.length > 0 ? 'review' : 'accepted';
     fields.gender = makeField(titleGender, gStatus, 'rule', titleGenderConf, gReasons, titleGenderSpan);
   } else if (cccdGenderSuggestion) {
-    // Round 2 consensus: CCCD gender is ALWAYS a `review` suggestion, NEVER silently accepted!
+    // ADR-010: the CCCD number encodes the gender, so it follows the status of the number itself.
+    const docAccepted = fields.documentCode.status === 'accepted';
     fields.gender = makeField(
       cccdGenderSuggestion,
-      'review',
+      docAccepted ? 'accepted' : 'review',
       'cccd',
-      0.7,
-      ['CCCD_INFERRED_GENDER'],
+      docAccepted ? (fields.documentCode.confidence ?? 0.7) : 0.7,
+      docAccepted ? [] : ['CCCD_INFERRED_GENDER'],
       docSpan,
     );
   }

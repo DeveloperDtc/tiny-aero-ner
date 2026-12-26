@@ -173,7 +173,7 @@ Nếu `dob` nằm ngoài cả 3 khoảng trên → trả về `'OUT_OF_RANGE'` v
 - **CCCD vs Gender:**
   - Có title tường minh và khớp CCCD → `accepted`.
   - Có title tường minh nhưng mâu thuẫn CCCD → gắn `CCCD_GENDER_MISMATCH` (`review`) cho cả `gender` và `document*`.
-  - Không có title, chỉ có CCCD → **không bao giờ tự `accepted`**; chỉ gợi ý trạng thái `review` với `source: 'cccd'` và lý do `CCCD_INFERRED_GENDER`.
+  - Không có title, chỉ có CCCD (ADR-010) → theo trạng thái của `documentCode`: số được chấp nhận thì `gender` là `accepted` với `source: 'cccd'`; số đang `review` thì `gender` cũng `review` với lý do `CCCD_INFERRED_GENDER`.
 - **Thứ tự ưu tiên `type`:** `DOB + flightDate` > title tường minh. Nếu mâu thuẫn (ngoại trừ trường hợp `MSTR`/`MISS` mơ hồ giữa `CHD` và `INF` được DOB làm rõ), gắn `PAX_TYPE_AGE_MISMATCH` (`review`) kèm `alternatives: [titleType]`. Nếu chỉ có `MSTR`/`MISS`/`Bé` mà không có DOB → gắn `CHD_OR_INF_AMBIGUOUS` (`review`) với `alternatives: ['INF']`.
 - **Chuyển đổi ngày giờ an toàn múi giờ (`src/adapters/lba.ts`):** Core luôn giữ civil date `'YYYY-MM-DD'`. Adapter `processString()` chuyển sang ISO local-noon qua `civilDateToLocalNoonIso()` (`new Date(y, m - 1, d, 12, 0, 0, 0).toISOString()`) để tránh lệch ngày khi chạy ở các múi giờ từ `UTC-10` đến `UTC+11` (được kiểm thử tự động trên cả `TZ=UTC` và `TZ=America/New_York`).
 

@@ -4,6 +4,7 @@ import {
   formatIsoDate,
   getDefaultTodayIso,
   inferPassengerType,
+  genderFromCccd,
   inspectCccdNumber,
   isValidCivilDate,
   parseIsoDate,
@@ -271,7 +272,7 @@ export function readPassengersFromXlsx(
       mapping.gender !== undefined
         ? (row.cells[mapping.gender]?.raw ?? '')
         : '';
-    const gender = rawGender ? parseExcelGender(rawGender) : undefined;
+    let gender = rawGender ? parseExcelGender(rawGender) : undefined;
 
     // Document code + Excel leading-zero restoration for 10-11 digit CCCDs
     const rawDoc =
@@ -303,6 +304,14 @@ export function readPassengersFromXlsx(
           gender !== info.gender
         ) {
           rowReasons.push('CCCD_GENDER_MISMATCH');
+        }
+        // Blank or absent gender cell: take it from a CCCD that passed its checks.
+        if (
+          !rawGender.trim() &&
+          info.validProvince &&
+          !rowReasons.includes('CCCD_DOB_MISMATCH')
+        ) {
+          gender = genderFromCccd(cleanedDoc);
         }
       } else if (/^\d{10,11}$/.test(cleanedDoc)) {
         const padded = cleanedDoc.padStart(12, '0');

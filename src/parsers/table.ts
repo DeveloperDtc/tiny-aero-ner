@@ -481,7 +481,9 @@ export function tryParseTable(
       gender: gender
         ? { status: cccdGender && cccdGender !== gender ? 'review' : 'accepted', value: gender, source: 'rule', confidence: 0.97, span: sp, reasons: cccdGender && cccdGender !== gender ? ['CCCD_GENDER_MISMATCH'] : [] }
         : cccdGender
-          ? { status: 'review', value: cccdGender, source: 'cccd', confidence: 0.7, span: sp, reasons: ['CCCD_INFERRED_GENDER'] }
+          ? docReasons.length === 0
+            ? { status: 'accepted', value: cccdGender, source: 'cccd', confidence: 0.97, span: sp, reasons: [] }
+            : { status: 'review', value: cccdGender, source: 'cccd', confidence: 0.7, span: sp, reasons: ['CCCD_INFERRED_GENDER'] }
           : missingField<GenderCode>(),
       type: missingField<PaxTypeCode>(),
       birthday: dobIso

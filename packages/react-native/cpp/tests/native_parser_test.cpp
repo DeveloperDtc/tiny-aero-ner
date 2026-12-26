@@ -151,6 +151,30 @@ int main(int argc, char** argv) {
           "A plain name list must stay accepted: " + namesOnly);
   }
 
-  std::cout << "[PASS] native_parser_test (11/11 regression checks)\n";
+  // 12. Gender not written: taken from an accepted CCCD, only suggested when the CCCD needs a check
+  {
+    const auto parse = [&](const char* text) {
+      return NativeParser::parseToJson(engine, text, "2026-08-20", "2026-01-10");
+    };
+    const std::string male = parse("LE VAN HUNG 19/07/1991 CCCD 031091334455");
+    CHECK(male.find("\"gender\":{\"status\":\"accepted\",\"value\":\"M\"") != std::string::npos &&
+              male.find("\"source\":\"cccd\"") != std::string::npos &&
+              male.find("CCCD_INFERRED_GENDER") == std::string::npos,
+          "Expected accepted gender M from the CCCD: " + male);
+    const std::string female = parse("PHAM THANH HOA 14/02/1994 CCCD 092194556677");
+    CHECK(female.find("\"gender\":{\"status\":\"accepted\",\"value\":\"F\"") != std::string::npos,
+          "Expected accepted gender F from the CCCD: " + female);
+    const std::string wrongYear = parse("LE VAN HUNG 19/07/1985 CCCD 031091334455");
+    CHECK(wrongYear.find("CCCD_DOB_MISMATCH") != std::string::npos &&
+              wrongYear.find("\"gender\":{\"status\":\"review\",\"value\":\"M\"") != std::string::npos &&
+              wrongYear.find("CCCD_INFERRED_GENDER") != std::string::npos,
+          "A CCCD with a mismatched birth year must only suggest the gender: " + wrongYear);
+    const std::string titled = parse("LE VAN HUNG MR 19/07/1991 CCCD 031191334455");
+    CHECK(titled.find("CCCD_GENDER_MISMATCH") != std::string::npos &&
+              titled.find("\"gender\":{\"status\":\"accepted\"") == std::string::npos,
+          "A title that contradicts the CCCD must stay in review: " + titled);
+  }
+
+  std::cout << "[PASS] native_parser_test (12/12 regression checks)\n";
   return 0;
 }

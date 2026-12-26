@@ -12,7 +12,7 @@
 
 ### ADR-002: Hợp đồng an toàn 3 trạng thái `FieldResult<T>` (`accepted` / `review` / `missing`)
 - **Trạng thái:** Đã phê duyệt & triển khai.
-- **Quyết định:** Mọi trường đầu ra đều đi kèm trạng thái `{accepted, review, missing}`, `reasons`, `alternatives`, và `span` gốc. Trường `PassengerResult.data` chỉ chứa các giá trị `accepted`; các trường mơ hồ (`BARE_P_PASSPORT_AMBIGUOUS`, `COLUMN_PASTE_REVIEW`, `CCCD_DOB_MISMATCH`, `CCCD_INFERRED_GENDER`, `PAX_TYPE_AGE_MISMATCH`, `CHD_OR_INF_AMBIGUOUS`...) bị đẩy sang `review` để giao diện xác nhận trước khi ghi vào form đặt vé.
+- **Quyết định:** Mọi trường đầu ra đều đi kèm trạng thái `{accepted, review, missing}`, `reasons`, `alternatives`, và `span` gốc. Trường `PassengerResult.data` chỉ chứa các giá trị `accepted`; các trường mơ hồ (`BARE_P_PASSPORT_AMBIGUOUS`, `COLUMN_PASTE_REVIEW`, `CCCD_DOB_MISMATCH`, `CCCD_INFERRED_GENDER` (từ ADR-010 chỉ còn khi số CCCD cần kiểm tra), `PAX_TYPE_AGE_MISMATCH`, `CHD_OR_INF_AMBIGUOUS`...) bị đẩy sang `review` để giao diện xác nhận trước khi ghi vào form đặt vé.
 - **Lý do:** Giảm thiểu tối đa `FAR` và loại bỏ silent autofill sai sót trong miền hàng không.
 
 ### ADR-003: Civil Date `YYYY-MM-DD` ở Core + Local-Noon ISO ở Adapter LBA
@@ -73,6 +73,24 @@
 - **Đánh đổi:** Luật 3–5 bớt `75` trường sai, nhưng `70` trường đúng phải hỏi lại và `PEM` giảm `1.1 pp`. Phần giảm chủ yếu do đáp án mẫu vẫn coi CMND 9 số là hợp lệ.
 - **Sửa dữ liệu đo:** `multi_msg_paste.jsonl` được sinh từ bản cũ của `scripts/build-multi-msg-eval.ts`: `20` tin có nhãn giấy tờ mâu thuẫn với số, và tên có dấu nháy viết khác các bộ còn lại. Đã sửa cách viết tên và sinh lại, nên số của bộ này không so trực tiếp được với các bảng cũ.
 - **Hạn chế:** Các luật được chọn sau khi xem lỗi trên chính các bộ này, và toàn bộ vẫn là dữ liệu tổng hợp. Cần tin nhắn thật để xác nhận.
+
+### ADR-010: Tự điền giới tính theo số CCCD
+- **Trạng thái:** Đã duyệt ngày 2026-12-26, triển khai trên nhánh `perf/pnr2-kernel-and-review-rules`. Thay quy tắc cũ "giới tính từ CCCD luôn `review`".
+- **Quyết định:** Khi khách không ghi giới tính, lấy từ chữ số thứ 4 của CCCD và đi theo trạng thái của chính số đó:
+  - **Text NER (C++ và TS):** `documentCode` được chấp nhận thì `gender` là `accepted`, `source: 'cccd'`. Số đang `review` (lệch năm sinh, mã tỉnh lạ, dán theo cột, mất số 0 đầu) thì `gender` vẫn `review` với `CCCD_INFERRED_GENDER`.
+  - **Excel:** ô giới tính trống hoặc không có cột thì điền theo CCCD đủ 12 số, đúng mã tỉnh và không lệch năm sinh. Ô có chữ nhưng không đọc được thì để trống như cũ.
+  - **OCR / giấy tờ:** QR, MRZ hoặc chữ in thiếu giới tính thì điền giá trị nhưng giữ `review`.
+  - Danh xưng trái với CCCD vẫn là `CCCD_GENDER_MISMATCH` (`review`).
+- **Bằng chứng (`1,040` tin, model `v3.1`):** `101` khách đổi trạng thái giới tính, không trường nào khác thay đổi. `100` khách có giới tính đúng, `0` sai, `1` là tên nhận nhầm từ dòng email. `91` khách không còn phải kiểm tra.
+
+| Cách tính | Bản | PEM | FAR | Cov |
+|---|---|---:|---:|---:|
+| Đáp án gốc | Trước | `69.89%` | `3.92%` (`357`) | `85.96%` |
+| Đáp án gốc | Sau | `71.53%` | `4.14%` (`381`) | `86.72%` |
+| Đáp án theo quy tắc mới | Trước | `68.93%` | `3.87%` (`352`) | `86.01%` |
+| Đáp án theo quy tắc mới | Sau | `72.92%` | `3.84%` (`353`) | `87.00%` |
+
+- **Cách đọc bảng:** Đáp án gốc có một phần yêu cầu giới tính suy từ CCCD phải ở `review`, nên điền đúng vẫn bị tính là sai. "Đáp án theo quy tắc mới" bỏ yêu cầu đó cho khách có CCCD 12 số không bị gắn `review`; chỉ áp dụng lúc chấm, không sửa file dữ liệu.
 
 ---
 

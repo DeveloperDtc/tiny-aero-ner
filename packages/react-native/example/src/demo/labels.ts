@@ -14,7 +14,7 @@ export const REASON_LABELS: Record<ReasonCode, string> = {
   CCCD_DOB_MISMATCH: 'Năm sinh trong số CCCD khác với ngày sinh nhập vào',
   CCCD_GENDER_MISMATCH: 'Giới tính trong số CCCD khác với danh xưng nhập vào',
   CCCD_INFERRED_GENDER:
-    'Gợi ý giới tính từ số CCCD (chỉ để tham khảo, chưa tự điền)',
+    'Giới tính suy từ số CCCD, chưa tự điền vì số CCCD đang cần kiểm tra',
   CCCD_UNKNOWN_PROVINCE: 'Mã tỉnh 3 số đầu của CCCD nằm ngoài danh mục 001–096',
   CCCD_LEADING_ZERO_LOST: 'Số có 10–11 chữ số, nghi mất số 0 đầu từ Excel',
   CMND_UNCUED_REVIEW: 'Chuỗi 9 chữ số không có nhãn CMND — cần xác nhận',

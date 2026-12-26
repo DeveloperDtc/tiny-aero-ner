@@ -966,7 +966,12 @@ ChunkResult parseSingleChunk(Pnr2Engine& engine,
       if (!cccdGender.empty() && cccdGender != tGender) addUnique(gReasons, "CCCD_GENDER_MISMATCH");
       px.gender = {gReasons.empty() ? "accepted" : "review", tGender, "crf", gConf, true, gSpan.first, gSpan.second, gReasons, {}};
     } else if (!cccdGender.empty()) {
-      px.gender = {"review", cccdGender, "cccd", 0.70, true, d.doc.rawSpan.first, d.doc.rawSpan.second, {"CCCD_INFERRED_GENDER"}, {}};
+      // The CCCD number encodes the gender: as reliable as the number itself, so it follows its status.
+      if (px.documentCode.status == "accepted") {
+        px.gender = {"accepted", cccdGender, "cccd", px.documentCode.confidence, true, d.doc.rawSpan.first, d.doc.rawSpan.second, {}, {}};
+      } else {
+        px.gender = {"review", cccdGender, "cccd", 0.70, true, d.doc.rawSpan.first, d.doc.rawSpan.second, {"CCCD_INFERRED_GENDER"}, {}};
+      }
     }
 
     // 5. Hard UTC age bounds

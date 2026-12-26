@@ -16,7 +16,7 @@
 ├── neural/                     # Pipeline PyTorch huấn luyện & export PNR2 INT8 (v1 & v2)
 ├── training/                   # Pipeline Python CRF cũ (uv + python-crfsuite)
 ├── scripts/                    # CLI: generate, generate-v2, evaluate, bench, check-hermes.sh
-├── test/                       # 58 tests (8 suites: regression, parity, special-names, v0.5...)
+├── test/                       # 59 tests (8 suites: regression, parity, special-names, v0.5...)
 ├── data/                       # dev, sealed, sealed_v2, realistic, distill/
 ├── baseline/                   # Bản đóng băng bộ regex cũ để đối chiếu công bằng
 └── docs/                       # research/, dev-guide/, archive/, app-integration-notes.md

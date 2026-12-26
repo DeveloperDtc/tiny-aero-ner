@@ -128,6 +128,30 @@ test('QR CCCD digit-4 gender/DOB mismatch flags review', () => {
   assert.equal(res.passenger?.fields.gender.status, 'review');
 });
 
+test('gender missing on the document is suggested from the CCCD number, still in review', () => {
+  const fromQr = parseIdDocument(
+    { qrPayloads: ['092194556677||Phạm Thanh Hoa|14021994||Cần Thơ|10052021'] },
+    OPTS
+  );
+  const fromPrinted = parseIdDocument(
+    {
+      textLines: [
+        'CĂN CƯỚC CÔNG DÂN',
+        'Số / No.: 092194556677',
+        'Họ và tên / Full name:',
+        'PHẠM THANH HOA',
+        'Ngày sinh / Date of birth: 14/02/1994',
+      ],
+    },
+    OPTS
+  );
+  for (const res of [fromQr, fromPrinted]) {
+    assert.equal(res.status, 'review');
+    assert.equal(res.passenger?.gender, 'F');
+    assert.equal(res.passenger?.fields.gender.status, 'review');
+  }
+});
+
 test('TD3 passport with matching printed OCR name AND doc number is accepted', () => {
   const [l1, l2] = makeTd3({
     country: 'VNM',

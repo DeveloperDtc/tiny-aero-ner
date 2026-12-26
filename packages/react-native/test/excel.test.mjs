@@ -248,6 +248,35 @@ test('zero-stripped numeric CCCD (Tra Vinh) accepted ONLY when DOB and gender ma
   assert.ok(res.passengers[1]?.reasons.includes('CCCD_LEADING_ZERO_LOST'));
 });
 
+test('blank or absent gender is taken from a CCCD that passes its checks', () => {
+  const read = (rows) =>
+    readPassengersFromXlsx(
+      buildXlsx({ sheets: [{ name: 'Sheet1', rows }] }),
+      OPTS
+    ).passengers;
+
+  const [ok, wrongYear, badProvince, unreadable, futureCentury] = read([
+    ['Họ tên', 'Ngày sinh', 'Giới tính', 'CCCD'],
+    ['Phạm Thanh Hoa', '14/02/1994', '', '092194556677'],
+    ['Lê Văn Hùng', '19/07/1985', '', '031091334455'],
+    ['Lê Văn Hùng', '19/07/1991', '', '999091334455'],
+    ['Lê Văn Hùng', '19/07/1991', '???', '031091334455'],
+    ['Lê Văn Hùng', '', '', '031991334455'],
+  ]);
+  assert.equal(ok?.gender, 'F');
+  assert.equal(ok?.status, 'accepted');
+  assert.equal(wrongYear?.gender, undefined);
+  assert.equal(badProvince?.gender, undefined);
+  assert.equal(unreadable?.gender, undefined);
+  assert.equal(futureCentury?.gender, undefined);
+
+  const [noColumn] = read([
+    ['Họ tên', 'Ngày sinh', 'CCCD'],
+    ['Lê Văn Hùng', '19/07/1991', '031091334455'],
+  ]);
+  assert.equal(noColumn?.gender, 'M');
+});
+
 test('ambiguous two name columns returns needs_mapping and explicit override succeeds', () => {
   const bytes = buildXlsx({
     sheets: [
