@@ -2,7 +2,15 @@
 
 All notable changes to `@datacomvn/tiny-aero-ner` are documented in this file.
 
-## [Unreleased]
+## [2.1.0] - 2026-12-26
+
+Better scans of tilted, small or blurry ID photos, a Text NER engine about `3.2x` faster, and stricter `review` rules. The bundled `.pnr2` models and existing function signatures do not change.
+
+### Upgrading from 2.0.0
+- **Rebuild the native app** (run `pod install` on iOS): C++, Swift and Kotlin code changed, so an OTA update alone is not enough.
+- **Check code that reads `status` or `reasons` from Text NER:** more fields go to `review` (9-digit CMND, column paste, glued `P` codes, names without data) and `CMND_NO_LONGER_VALID` is a new Text NER reason. Gender taken from an accepted CCCD is now `accepted`.
+- **App size:** about `0.6 MB` more on both platforms for the MRZ model, and about `0.3 MB` more on Android for Google's scan screen client.
+- **Keep the license notice:** `THIRD_PARTY_NOTICES.md` covers the MRZ model.
 
 ### Added
 - **Straightening tilted and small ID photos:** when the first pass finds no QR, the document is straightened, enlarged and read again. iOS corrects perspective (Vision + Core Image); Android rotates, crops and enlarges along the text lines.

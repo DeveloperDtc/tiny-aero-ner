@@ -136,7 +136,7 @@ if (scan.status === 'ok') {
 ## Verified Quality (model `v3.1`)
 
 - **7-benchmark zero-heuristic evaluation (`1,040` msgs, `2.0.0`):** compared with the previous `v2` weights, `v3.1` improves `PEM` on 6/7 sets, lowers `FAR` on 7/7 sets, improves `Count` on 7/7 sets (`multi_msg_paste`: **`100.0%`**, `Ph = 0`, `Miss = 0`; `neon_vn_shorthand`: `FAR = 1.97%`, `Miss = 0`), cuts total phantoms **`252 → 138` (`-45%`)**, and reduces missed passengers **`15 → 13`**.
-- **Current source, same model (new `review` rules, gender from an accepted CCCD):** over the 7 sets, `PEM` `67.76% → 71.53%`, `FAR` `6.24% → 4.14%`, coverage `87.97% → 86.72%` against `2.0.0`.
+- **`2.1.0`, same model (new `review` rules, gender from an accepted CCCD):** over the 7 sets, `PEM` `67.76% → 71.53%`, `FAR` `6.24% → 4.14%`, coverage `87.97% → 86.72%` against `2.0.0`.
 - **Memory & UB safety:** `clang++ -std=c++20 -O2 -fsanitize=address,undefined -Wall -Wextra -Werror` clean (0 warnings, 0 errors, 0 leaks); engine foundation (`aab36a7`) verified at 100.000% 4-head parity and passed 3-round independent audit (0 P0, 0 P1).
 - **Native latency (`-O3`, Apple M2, v2 `516.8 KB`):** `test_neon p50 = 0.80 ms`, `sealed_v1 p50 = 0.29 ms`, `sealed_v2 p50 = 0.37 ms`, `multi_msg_paste p50 = 1.88 ms` (about 3.2x faster than `2.0.0`; not measured on a phone yet); JSI bridge overhead on iOS Simulator measured at `~0.14 ms`.
 
@@ -163,7 +163,7 @@ yarn example ios       # or: yarn example android
 `@datacomvn/tiny-aero-ner` ships as **one unified npm package** (Text NER C++20 + built-in `.xlsx` Excel import + OS-native Vision / ML Kit unbundled OCR & QR + pure-TS QR/MRZ parser) with **swappable `.pnr2` model binaries** instead of fragile npm prerelease tags like `^1.0.0-extend` (which break standard SemVer resolution because `1.0.0-extend < 1.0.0`).
 
 - **`1.x.x` (published `1.0.0`):** Text NER pipeline with swappable `.pnr2` models (`v1` passenger-only today, `v1-extend` adding contact + VAT invoice extraction later).
-- **`2.x.x` (current `main`):** Single unified package adding built-in `.xlsx` Excel import (`readPassengersFromXlsx`) and OS-native OCR/QR (`scanDocument` / `scanDocuments`, unbundled Play Services `~0.46 MB` Android / `~0 KB` iOS, document straightening, `~0.6 MB` MRZ line model).
+- **`2.x.x` (current `2.1.0`):** Single unified package adding built-in `.xlsx` Excel import (`readPassengersFromXlsx`) and OS-native OCR/QR (`scanDocument` / `scanDocuments`, unbundled Play Services `~0.46 MB` Android / `~0 KB` iOS, document straightening, `~0.6 MB` MRZ line model).
 - **`v2-extend`:** Adds contact + VAT invoice extraction on top of the multimodal `v2` pipeline via swappable `.pnr2` binaries.
 
 ```ts
@@ -198,7 +198,7 @@ console.log(excelResult.passengers, idResult);
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`v1` (`1.0.0`)** _(published on npm)_        | Quick passenger extraction from text (Zalo/Messenger, multi-message pastes, pasted tables, GDS/PNR).                                            |
 | **`v1-extend`** _(swappable `.pnr2` on `1.x`)_ | Add extraction for **contact details** (contact name, phone, email) and **VAT invoice details** (company name, tax ID, address, billing email). |
-| **`v2` (`2.x`, on `main`)**                    | **Single unified package:** `v1` Text NER + **built-in `.xlsx` Excel import** + **OS-native OCR/QR** (CCCD 2021, Căn cước 2024, passport).      |
+| **`v2` (`2.x`, now `2.1.0`)**                  | **Single unified package:** `v1` Text NER + **built-in `.xlsx` Excel import** + **OS-native OCR/QR** (CCCD 2021, Căn cước 2024, passport).      |
 | **`v2-extend`** _(swappable `.pnr2` on `2.x`)_ | Add **contact details** and **VAT invoice details** extraction on top of the multimodal `v2` pipeline.                                          |
 
 ## Publishing (npm)

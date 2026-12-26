@@ -12,7 +12,7 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
      - **`models/hiersepcnn-v2/model.pnr2`** (`529,188 B` ≈ `516.8 KB` INT8, **472,946** params, 4 heads gồm `doc_type_head`, **Track A `v3.1`**, SHA-256 `8723985d...407a`).
      - **`models/hiersepcnn-v1/model.pnr2`** (`135,924 B` ≈ `132.7 KB` INT8, **107,423** params, 3 heads, giữ cho tương thích ngược & `PureTS`).
   4. **`src/` + `neural/` + `training/` + `scripts/` + `data/`** — Nghiên cứu, `Rule v0.5` (`src/hybrid.ts`, mặc định an toàn `0 KB` model), `Dual-Track Guard` (`src/neural/disagreement.ts`), và pipeline huấn luyện/đánh giá/kiểm thử.
-- **Đã có trong mã nguồn, chưa phát hành npm** (chi tiết ở [CHANGELOG](packages/react-native/CHANGELOG.md) mục `Unreleased`): Text NER nhanh hơn khoảng `3.2x`, thêm luật `review` ([ADR-009](docs/research/05-decision-log-and-escalation-criteria.md)), tự điền giới tính theo CCCD (ADR-010), nắn phẳng giấy tờ và model dòng MRZ (ADR-011), sửa lỗi quét ảnh trên bản Android bật R8.
+- **Mới trong bản `2.1.0`** (chi tiết và lưu ý nâng cấp ở [CHANGELOG](packages/react-native/CHANGELOG.md)): Text NER nhanh hơn khoảng `3.2x`, thêm luật `review` ([ADR-009](docs/research/05-decision-log-and-escalation-criteria.md)), tự điền giới tính theo CCCD (ADR-010), nắn phẳng giấy tờ và model dòng MRZ (ADR-011), sửa lỗi quét ảnh trên bản Android bật R8.
 - **Tình trạng kiểm chứng (2026-12-26):**
   - Tests: `59/59` ở thư mục gốc (8 suites, `TZ=UTC` & `TZ=America/New_York`), `57/57` ở `packages/react-native`; `yarn typecheck && yarn lint && yarn prepare` 0 lỗi / 0 cảnh báo.
   - C++20: test parser, kernel và bộ đọc MRZ sạch với `ASan+UBSan`; Tokenizer C++ ↔ TS khớp `100.000%` (`984/984 msgs`, `43,041` tokens, đo trên bản `2.0.0`); 4-head parity `100.000%` xác minh trên nền `aab36a7`.
@@ -43,14 +43,14 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 
 *Trên tổng `1,040` tin (`7` bộ): **`v3.1` tăng `PEM` 6/7 bộ, giảm `FAR` 7/7 bộ, tăng `Count` 7/7 bộ (`multi_msg_paste`: `100.0%`, `Ph=0`, `Miss=0`), giảm khách ảo `Ph` từ `252 → 138` (`-45%`), giảm bỏ sót `Miss` từ `15 → 13`.***
 
-**Bảng trên là số của bản `2.0.0`.** Mã nguồn hiện tại dùng cùng model `v3.1`, tính gộp 7 bộ (`multi_msg_paste` đã sửa đáp án, nên không so trực tiếp với từng dòng ở bảng trên):
+**Bảng trên là số của bản `2.0.0`.** Bản `2.1.0` dùng cùng model `v3.1`, tính gộp 7 bộ (`multi_msg_paste` đã sửa đáp án, nên không so trực tiếp với từng dòng ở bảng trên):
 
 | Bản | PEM | FAR *(thấp hơn tốt hơn)* | Cov |
 |---|---:|---:|---:|
 | `2.0.0` | `67.76%` | `6.24%` | `87.97%` |
-| Hiện tại (ADR-009 + ADR-010) | `71.53%` | `4.14%` | `86.72%` |
+| `2.1.0` (ADR-009 + ADR-010) | `71.53%` | `4.14%` | `86.72%` |
 
-*Độ trễ `p50` hiện tại (Apple M2, `-O3`): `test_neon` `0.80 ms`, `sealed_v1` `0.29 ms`, `sealed_v2` `0.37 ms`, `multi_msg_paste` `1.88 ms`. Cách đo và giới hạn: [ADR-009, ADR-010](docs/research/05-decision-log-and-escalation-criteria.md).*
+*Độ trễ `p50` của `2.1.0` (Apple M2, `-O3`): `test_neon` `0.80 ms`, `sealed_v1` `0.29 ms`, `sealed_v2` `0.37 ms`, `multi_msg_paste` `1.88 ms`. Cách đo và giới hạn: [ADR-009, ADR-010](docs/research/05-decision-log-and-escalation-criteria.md).*
 
 ---
 
@@ -60,7 +60,7 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 |---|---|
 | **`v1` (`1.0.x`)** *(npm hiện có `1.0.0`)* | **Text NER** nhập nhanh hành khách (Zalo/Messenger, paste nhiều tin, bảng text, GDS/PNR). |
 | **`v1-extend`** *(model `.pnr2` hoán đổi trên `1.x`)* | Bổ sung tách **thông tin liên lạc** (tên, SĐT, email) và **thông tin xuất hóa đơn** (tên công ty, MST, địa chỉ, email hóa đơn) qua cùng `loadModel()` + `parse()`. |
-| **`v2` (`2.x`, đang có trên nhánh `main`)** | **1 package duy nhất `@datacomvn/tiny-aero-ner`** gộp trọn **Text NER C++20 + import Excel `.xlsx` (`fflate`) + OCR/QR native siêu nhẹ** (Apple Vision `~0 KB` / Android ML Kit unbundled `~0.46 MB`, nắn phẳng giấy tờ, model dòng MRZ `~0.6 MB`) + parser QR/MRZ thuần TS (CCCD 2021, Căn cước 2024, hộ chiếu VN & quốc tế). |
+| **`v2` (`2.x`, bản hiện tại `2.1.0`)** | **1 package duy nhất `@datacomvn/tiny-aero-ner`** gộp trọn **Text NER C++20 + import Excel `.xlsx` (`fflate`) + OCR/QR native siêu nhẹ** (Apple Vision `~0 KB` / Android ML Kit unbundled `~0.46 MB`, nắn phẳng giấy tờ, model dòng MRZ `~0.6 MB`) + parser QR/MRZ thuần TS (CCCD 2021, Căn cước 2024, hộ chiếu VN & quốc tế). |
 | **`v2-extend`** *(model `.pnr2` hoán đổi trên `2.x`)* | Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn** cho luồng `v2`. |
 
 > **Chiến lược phân phối & định hướng phát triển (chốt cuối cùng):**

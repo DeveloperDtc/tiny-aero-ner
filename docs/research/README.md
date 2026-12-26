@@ -1,6 +1,6 @@
 # Tài liệu Nghiên cứu Kỹ thuật — Senior AI Researcher Track
 
-> **Phạm vi:** Bộ tài liệu này trình bày đầy đủ bài toán hình thức, kiến trúc hệ thống, đặc tả CRF lượng tử hóa int8 thuần TypeScript, phương pháp dữ liệu & chống rò rỉ (anti-leakage), thực nghiệm & phân tích lỗi, nhật ký quyết định kiến trúc (ADR), **Track B AI-first (`HierSepCNN_CRF` v1)**, và **Track A v2 End-to-End Nitro C++20 (`parse()`, `516.8 KB` INT8)** và các thay đổi sau bản `2.0.0` (ADR-009 → ADR-011, 2026-12-26).
+> **Phạm vi:** Bộ tài liệu này trình bày đầy đủ bài toán hình thức, kiến trúc hệ thống, đặc tả CRF lượng tử hóa int8 thuần TypeScript, phương pháp dữ liệu & chống rò rỉ (anti-leakage), thực nghiệm & phân tích lỗi, nhật ký quyết định kiến trúc (ADR), **Track B AI-first (`HierSepCNN_CRF` v1)**, và **Track A v2 End-to-End Nitro C++20 (`parse()`, `516.8 KB` INT8)** và các thay đổi của bản `2.1.0` (ADR-009 → ADR-011, 2026-12-26).
 
 > [!IMPORTANT]
 > **Cam kết trung thực về dữ liệu:** Toàn bộ 5 bộ dữ liệu hiện có trong kho đều là dữ liệu **synthetic / AI-authored** (`0` tin nhắn khách hàng thật đã consent). Mọi chỉ số `PEM`, `ValPEM`, `DEM`, `FAR` trong bộ tài liệu này phản ánh năng lực trên benchmark tổng hợp và giả lập — **không** được diễn giải là độ chính xác production trên lưu lượng thực tế.
@@ -20,7 +20,7 @@
 6. **[06-track-b-neural-hiersepcnn-crf.md](06-track-b-neural-hiersepcnn-crf.md)**
    Quá trình nghiên cứu lịch sử **Track B AI-first (`HierSepCNN_CRF` v1, `107,423` params, `132.7 KB` INT8)**: thiết kế đồng thuận Round 1–2, kiểm toán độc lập kép (`claude-opus-5-6` × `gemini-4-neon`), thực nghiệm bác bỏ `BiGRU`, Iter 1 → Iter 5, **Dual-Track Disagreement Guard**, parity 3 heads **`100.000%`**.
 7. **[07-track-a-end-to-end-nitro-v2.md](07-track-a-end-to-end-nitro-v2.md)**
-   **Track A v2 (`aab36a7`) — End-to-End Nitro C++20 (`parse()`, `516.8 KB` INT8, 4 heads, 0 JS heuristics):** `Tokenizer.cpp` (`132/132` VN NFD→NFC), dynamic `Pnr2Engine.cpp`, `NativeParser.cpp`, bảng benchmark 6 tập zero-heuristic `v1` vs `v2`, độ trễ `-O3` + JSI `0.14 ms`, kiểm toán 3 lượt `PASS` từ `gemini-4-neon`, và mục 7 về tốc độ, luật mới sau bản `2.0.0`.
+   **Track A v2 (`aab36a7`) — End-to-End Nitro C++20 (`parse()`, `516.8 KB` INT8, 4 heads, 0 JS heuristics):** `Tokenizer.cpp` (`132/132` VN NFD→NFC), dynamic `Pnr2Engine.cpp`, `NativeParser.cpp`, bảng benchmark 6 tập zero-heuristic `v1` vs `v2`, độ trễ `-O3` + JSI `0.14 ms`, kiểm toán 3 lượt `PASS` từ `gemini-4-neon`, và mục 7 về tốc độ, luật mới của bản `2.1.0`.
 8. **[08-v2-lean-ocr-excel-spec.md](08-v2-lean-ocr-excel-spec.md)**
    **ADR-008 — v2 Lean (Unified Package: Text NER + Excel + OCR/QR):** Đồng thuận Round 2 & review kép (`claude-opus-5-6` + `gemini-4-neon`): bỏ hết model Hugging Face / ONNX Runtime, **gộp toàn bộ vào 1 package `@datacomvn/tiny-aero-ner`** (`packages/react-native/` + `example/` bên trong) gồm Text NER C++20, Excel `.xlsx` (`fflate`), OCR/QR native unbundled (`~0 KB` iOS / `~0.46 MB` Android), và parser QR/MRZ thuần TS đã vá toàn bộ lỗi P0/P1/P2. ADR-011 (trong tài liệu 05) bổ sung nắn phẳng giấy tờ và model dòng MRZ `~0.6 MB`.
 

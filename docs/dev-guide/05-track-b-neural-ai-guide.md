@@ -93,5 +93,5 @@ if (runner instanceof NitroRunner) {
 ```
 
 - **Khác biệt lớn nhất so với Track B TS:** toàn bộ `Tokenizer` → `Chunker (≤ 512)` → `HierSepCNN_CRF 4-head` → xác thực lịch/CCCD/tuổi chạy **100% trong C++20** (0 JS heuristic, 0 `tryParseGds`, 0 regex cue-word).
-- **Sau bản `2.0.0`:** nhanh hơn khoảng `3.2x`, thêm luật `review` (ADR-009), giới tính lấy theo CCCD được chấp nhận (ADR-010). Model không đổi.
+- **Bản `2.1.0`:** nhanh hơn khoảng `3.2x`, thêm luật `review` (ADR-009), giới tính lấy theo CCCD được chấp nhận (ADR-010). Model không đổi.
 - **Tài liệu kỹ thuật chi tiết:** [07-track-a-end-to-end-nitro-v2.md](../research/07-track-a-end-to-end-nitro-v2.md) và [`packages/react-native/README.md`](../../packages/react-native/README.md).
