@@ -18,6 +18,8 @@ export const REASON_LABELS: Record<ReasonCode, string> = {
   CCCD_UNKNOWN_PROVINCE: 'Mã tỉnh 3 số đầu của CCCD nằm ngoài danh mục 001–096',
   CCCD_LEADING_ZERO_LOST: 'Số có 10–11 chữ số, nghi mất số 0 đầu từ Excel',
   CMND_UNCUED_REVIEW: 'Chuỗi 9 chữ số không có nhãn CMND — cần xác nhận',
+  CMND_NO_LONGER_VALID:
+    'CMND 9 số đã hết giá trị từ 01/01/2025 — cần CCCD hoặc hộ chiếu',
   UNCUED_PASSPORT_SHORT: 'Số giấy tờ ngắn — cần xác nhận',
   PHONE_REJECTED_AS_DOC: 'Đã loại bỏ số điện thoại khỏi trường giấy tờ',
   FLIGHT_NO_REJECTED: 'Đã loại bỏ mã chuyến bay / ngày bay',

@@ -108,13 +108,14 @@ Mỗi trường trong `passenger.fields` đều có kiểu `FieldResult<T>`:
 | | `ASSIGNMENT_AMBIGUOUS` | Không chắc danh xưng/thông tin thuộc khách đứng trước hay đứng sau. |
 | | `UNASSIGNED_TOKENS_DROPPED` | Có ngày sinh/giấy tờ không hợp lệ hoặc nằm trong dòng `Liên hệ:` đã bị loại để tránh rò rỉ. |
 | | `DUPLICATE_PASSENGER_HINT` | Dấu hiệu nghi ngờ trùng hành khách *(đã khai báo trong type để mở rộng)*. |
-| **Giấy tờ (CCCD / Hộ chiếu)** | `BARE_P_PASSPORT_AMBIGUOUS` | Mã `P...` không kèm nhãn hộ chiếu: không rõ `P` là ký hiệu LBA hay chữ đầu thật của hộ chiếu. Cho chọn giữa `value` và `alternatives[0]`. |
+| **Giấy tờ (CCCD / Hộ chiếu)** | `BARE_P_PASSPORT_AMBIGUOUS` | Mã `P...` không kèm nhãn hộ chiếu: không rõ `P` là ký hiệu LBA hay chữ đầu thật của hộ chiếu. Cho chọn giữa `value` và `alternatives[0]`. Bản C++ gắn cờ này cho mã `P` + chữ + 7–8 số (`PB1234567`), kể cả khi có nhãn, và giữ nguyên mã gốc ở `value`. |
 | | `CCCD_DOB_MISMATCH` | Năm sinh trong số CCCD 12 số **khác** năm sinh ghi bên cạnh (cả `birthday` và `documentCode` đều bị đẩy sang `review`). |
 | | `CCCD_GENDER_MISMATCH` | Giới tính mã hóa trong CCCD mâu thuẫn với danh xưng (`Mr`/`Ms`/`Nam`/`Nữ`). |
 | | `CCCD_INFERRED_GENDER` | Văn bản không ghi giới tính; hệ thống chỉ **gợi ý** giới tính suy từ CCCD để nhân viên xác nhận. |
 | | `CCCD_UNKNOWN_PROVINCE` | 3 số đầu của CCCD nằm ngoài dải mã tỉnh `001–096`. |
 | | `CCCD_LEADING_ZERO_LOST` | CCCD còn 10–11 chữ số (thường do Excel xóa số `0` đầu). Xem `alternatives[0]` đã bù đủ 12 số. |
 | | `CMND_UNCUED_REVIEW` | Chuỗi 9 chữ số không có nhãn `CMND`/`CCCD` đi kèm. |
+| | `CMND_NO_LONGER_VALID` | CMND 9 số, đã hết giá trị từ 01/01/2025. Cần xin số CCCD hoặc hộ chiếu. Số hộ chiếu nước ngoài 9 chữ số cũng có thể rơi vào đây. |
 | | `UNCUED_PASSPORT_SHORT` | Mã giấy tờ quá ngắn (< 8 chữ số) cần kiểm tra lại. |
 | | `PHONE_REJECTED_AS_DOC` | Đã phát hiện là SĐT di động nên loại khỏi ô giấy tờ (đưa vào `unassigned`). |
 | | `FLIGHT_NO_REJECTED` | Đã phát hiện là mã chuyến bay / ngày bay nên loại khỏi ô giấy tờ / DOB. |
@@ -129,7 +130,7 @@ Mỗi trường trong `passenger.fields` đều có kiểu `FieldResult<T>`:
 | **Tên & Độ tin cậy** | `SINGLE_WORD_NAME` | Tên chỉ có 1 từ — không đạt chuẩn `rxFullName` ($\ge 2$ từ) của LBA. |
 | | `GLUED_TITLE` | Danh xưng bị dính liền vào tên (ví dụ `VAN ANMR`) — hệ thống đã tách, cần kiểm tra lại. |
 | | `NAME_ORDER_UNCERTAIN` | Thứ tự họ/tên không chắc chắn *(khai báo trong type để mở rộng)*. |
-| | `LOW_CONFIDENCE` | Độ tin cậy trích xuất thấp (ví dụ ngày dính lỗi OCR `O1/03/1995` hoặc tên CRF-only có xác suất `0.90–0.95`). |
+| | `LOW_CONFIDENCE` | Độ tin cậy trích xuất thấp (ví dụ ngày dính lỗi OCR `O1/03/1995` hoặc tên CRF-only có xác suất `0.90–0.95`). Bản C++ cũng gắn cho tên không kèm ngày sinh hay giấy tờ nào trong khi khách khác cùng tin thì có. |
 
 ---
 

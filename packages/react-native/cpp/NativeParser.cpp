@@ -509,7 +509,9 @@ ParsedDoc parseDocSpan(const std::string& rawSpan, uint8_t modelDocType = 0) {
   if (cleaned.size() == 9 && isAllDigits(cleaned)) {
     out.docType = "CCCD";
     out.docCode = cleaned;
-    if (modelDocType != 1) out.reasons.push_back("CMND_UNCUED_REVIEW");
+    // CMND expired on 2025-01-01 (Luat Can cuoc 2023), so it always needs a person to check it. This also
+    // covers 9-digit foreign passport numbers that Head 4 takes for a CMND.
+    out.reasons.push_back(modelDocType == 1 ? "CMND_NO_LONGER_VALID" : "CMND_UNCUED_REVIEW");
     return out;
   }
 
@@ -534,7 +536,14 @@ ParsedDoc parseDocSpan(const std::string& rawSpan, uint8_t modelDocType = 0) {
     if (digitCount >= 4) {
       out.docType = "PASSPORT";
       out.docCode = cleaned;
-      if (cleaned[0] == 'P' && modelDocType != 2) {
+      const bool letterAfterP = cleaned[0] == 'P' && std::isalpha(static_cast<unsigned char>(cleaned[1])) &&
+                                (cleaned.size() == 9 || cleaned.size() == 10) && isAllDigits(cleaned.substr(2));
+      if (letterAfterP) {
+        // `PB1234567` is either a real two-letter passport or the agents' `P` prefix glued to `B1234567`.
+        // The format alone cannot tell, so keep the code as written and offer the other reading.
+        out.alternatives.push_back(cleaned.substr(1));
+        out.reasons.push_back("BARE_P_PASSPORT_AMBIGUOUS");
+      } else if (cleaned[0] == 'P' && modelDocType != 2) {
         out.reasons.push_back("LOW_CONFIDENCE");
       }
       return out;
@@ -850,6 +859,15 @@ ChunkResult parseSingleChunk(Pnr2Engine& engine,
                   [](Draft& d) -> auto& { return d.dob.parsed.reasons; });
   flagColumnPaste([](const Draft& d) { return d.hasDoc ? &d.doc.span : nullptr; },
                   [](Draft& d) -> auto& { return d.doc.parsed.reasons; });
+
+  // A name with nothing linked to it, in a message where other passengers do have a date or a document, is
+  // usually not a passenger (a place, a company, chat words) or lost its data. Either way someone must look.
+  const auto hasData = [](const Draft& d) { return d.hasDob || d.hasInvalidDob || d.hasDoc; };
+  if (std::any_of(drafts.begin(), drafts.end(), hasData)) {
+    for (size_t i = 0; i < names.size(); ++i) {
+      if (!hasData(drafts[i])) addUnique(names[i].reasons, "LOW_CONFIDENCE");
+    }
+  }
 
   static constexpr const char* GENDER_STR[3] = {"", "M", "F"};
   static constexpr const char* TYPE_STR[4] = {"", "ADT", "CHD", "INF"};

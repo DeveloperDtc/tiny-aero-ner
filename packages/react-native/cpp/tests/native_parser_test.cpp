@@ -119,6 +119,38 @@ int main(int argc, char** argv) {
           "Stacked passengers must not be flagged as column paste: " + json);
   }
 
-  std::cout << "[PASS] native_parser_test (8/8 regression checks)\n";
+  // 9. A 9-digit CMND (expired 2025-01-01) is never accepted on its own
+  {
+    const std::string json = NativeParser::parseToJson(
+        engine, "DUONG GIA KHANH MR 04/08/1979 CMND 123456789", "2026-08-20", "2026-01-10");
+    CHECK(json.find("\"documentCode\":{\"status\":\"review\",\"value\":\"123456789\"") != std::string::npos,
+          "Expected CMND in review: " + json);
+    CHECK(json.find("CMND_NO_LONGER_VALID") != std::string::npos, "Expected CMND_NO_LONGER_VALID: " + json);
+  }
+
+  // 10. `P` glued to a letter passport is ambiguous -> review, code kept, other reading offered
+  {
+    const std::string json = NativeParser::parseToJson(
+        engine, "HOANG THI MAI MRS 12/05/1990 PB4567891", "2026-08-20", "2026-01-10");
+    CHECK(json.find("\"documentCode\":{\"status\":\"review\",\"value\":\"PB4567891\"") != std::string::npos &&
+              json.find("\"alternatives\":[\"B4567891\"]") != std::string::npos &&
+              json.find("BARE_P_PASSPORT_AMBIGUOUS") != std::string::npos,
+          "Expected ambiguous P prefix with alternative: " + json);
+  }
+
+  // 11. A name without date or document goes to review only when other passengers do have data
+  {
+    const std::string mixed = NativeParser::parseToJson(
+        engine, "1. NGUYEN VAN AN MR 15/03/1990 001090123456\n2. TRAN THI BINH MS", "2026-08-20", "2026-01-10");
+    CHECK(mixed.find("\"fullName\":{\"status\":\"accepted\",\"value\":\"NGUYEN VAN AN\"") != std::string::npos &&
+              mixed.find("\"fullName\":{\"status\":\"review\",\"value\":\"TRAN THI BINH\"") != std::string::npos,
+          "Expected only the name without data in review: " + mixed);
+    const std::string namesOnly = NativeParser::parseToJson(
+        engine, "1. NGUYEN VAN AN MR\n2. TRAN THI BINH MS", "2026-08-20", "2026-01-10");
+    CHECK(namesOnly.find("\"fullName\":{\"status\":\"review\"") == std::string::npos,
+          "A plain name list must stay accepted: " + namesOnly);
+  }
+
+  std::cout << "[PASS] native_parser_test (11/11 regression checks)\n";
   return 0;
 }

@@ -11,6 +11,9 @@ All notable changes to `@datacomvn/tiny-aero-ner` are documented in this file.
 ### Fixed
 - **Text NER passenger type:** a general child title (`bé`, `em bé`, `Mstr`, `Miss`, `CHD`) next to a DOB under 2 years no longer raises `PAX_TYPE_AGE_MISMATCH`; the DOB decides and `type` is accepted as `INF`. `INF` with an older DOB and adult/child contradictions still go to review. The Excel reader is unchanged: its explicit type column must still match the DOB.
 - **Text NER column paste:** when names are listed on some lines and dates or documents on others, the paired fields now go to review with `COLUMN_PASTE_REVIEW` instead of being accepted on row order alone. Values are unchanged.
+- **Text NER 9-digit CMND:** always goes to review with the new reason `CMND_NO_LONGER_VALID` (expired 2025-01-01), as in the OCR parser. This also stops 9-digit foreign passport numbers from being accepted as `CCCD`.
+- **Text NER glued `P`:** codes like `PB1234567` go to review with `BARE_P_PASSPORT_AMBIGUOUS`; the value is kept as written and `alternatives[0]` holds `B1234567`.
+- **Text NER names without data:** when other passengers in the message have a date or a document, a name with neither goes to review with `LOW_CONFIDENCE`. Plain name lists are not affected.
 
 ## [2.0.0] - 2026-12-24
 
