@@ -124,7 +124,7 @@ Mỗi trường trong `passenger.fields` đều có kiểu `FieldResult<T>`:
 | | `INCOMPLETE_DOB_YEAR_ONLY` | Chỉ có năm sinh (ví dụ `sn 1995`), thiếu ngày/tháng. Hệ thống **không** tự bịa `01/01`. |
 | | `INVALID_DOB` | Ngày không tồn tại trên lịch (ví dụ `31/02/1995`). |
 | | `DOB_OUT_OF_RANGE` | Ngày sinh nằm ngoài khoảng tuổi hợp lệ của LBA (`ADT`/`CHD`/`INF`). |
-| | `PAX_TYPE_AGE_MISMATCH` | Loại khách ghi bằng chữ (`Mr`/`CHD`...) mâu thuẫn với tuổi tính theo `flightDate`. |
+| | `PAX_TYPE_AGE_MISMATCH` | Loại khách ghi bằng chữ (`Mr`/`CHD`...) mâu thuẫn với tuổi tính theo `flightDate`. Riêng danh xưng trẻ em chung (`bé`, `em bé`, `Mstr`, `Miss`, `CHD`) đi với ngày sinh dưới 2 tuổi thì lấy `INF` theo ngày sinh, không tính là mâu thuẫn; `INF` đi với ngày sinh từ 2 tuổi trở lên vẫn cần kiểm tra. |
 | | `CHD_OR_INF_AMBIGUOUS` | Ghi `Mstr`/`Miss`/`Bé` nhưng không có ngày sinh nên chưa phân biệt được `CHD` (2–12 tuổi) hay `INF` (< 2 tuổi). |
 | **Tên & Độ tin cậy** | `SINGLE_WORD_NAME` | Tên chỉ có 1 từ — không đạt chuẩn `rxFullName` ($\ge 2$ từ) của LBA. |
 | | `GLUED_TITLE` | Danh xưng bị dính liền vào tên (ví dụ `VAN ANMR`) — hệ thống đã tách, cần kiểm tra lại. |

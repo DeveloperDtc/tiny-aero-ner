@@ -82,6 +82,43 @@ int main(int argc, char** argv) {
           "Expected cued 84320512345 to yield padded 084320512345: " + json);
   }
 
-  std::cout << "[PASS] native_parser_test (4/4 regression checks)\n";
+  // 5. General child title + infant DOB is not a conflict: the DOB decides between CHD and INF
+  {
+    const std::string json = NativeParser::parseToJson(
+        engine, "be NGUYEN GIA BAO 15/05/2025", "2026-08-20", "2026-01-10");
+    CHECK(json.find("\"type\":{\"status\":\"accepted\",\"value\":\"INF\"") != std::string::npos,
+          "Expected accepted INF from DOB: " + json);
+    CHECK(json.find("PAX_TYPE_AGE_MISMATCH") == std::string::npos,
+          "Child title must not conflict with an infant DOB: " + json);
+  }
+
+  // 6. Explicit INF with a child DOB, and a child title with an adult DOB, still go to review
+  for (const char* text : {"INF NGUYEN GIA BAO 15/05/2022", "be gai TRAN NGOC HAN 15/05/2010"}) {
+    const std::string json = NativeParser::parseToJson(engine, text, "2026-08-20", "2026-01-10");
+    CHECK(json.find("PAX_TYPE_AGE_MISMATCH") != std::string::npos,
+          "Expected PAX_TYPE_AGE_MISMATCH: " + json);
+  }
+
+  // 7. Column paste (names first, then dates or documents) -> values kept, sent to review
+  for (const char* text : {"NGUYEN VAN AN\nTRAN THI BINH\nLE VAN CUONG\n15/03/1990\n20/07/1992\n01/12/1988",
+                           "NGUYEN VAN AN\nTRAN THI BINH\n034090001234\n034192005678"}) {
+    const std::string json = NativeParser::parseToJson(engine, text, "2026-08-20", "2026-01-10");
+    CHECK(json.find("COLUMN_PASTE_REVIEW") != std::string::npos,
+          "Expected COLUMN_PASTE_REVIEW: " + json);
+    CHECK(json.find("\"birthday\":{\"status\":\"accepted\"") == std::string::npos &&
+              json.find("\"documentCode\":{\"status\":\"accepted\"") == std::string::npos,
+          "Column-pasted fields must not be accepted: " + json);
+  }
+
+  // 8. One passenger per block (name, then own date on the next line) is NOT a column paste
+  {
+    const std::string json = NativeParser::parseToJson(
+        engine, "NGUYEN VAN AN\n15/03/1990\nTRAN THI BINH\n20/07/1992\nLE VAN CUONG\n01/12/1988",
+        "2026-08-20", "2026-01-10");
+    CHECK(json.find("COLUMN_PASTE_REVIEW") == std::string::npos,
+          "Stacked passengers must not be flagged as column paste: " + json);
+  }
+
+  std::cout << "[PASS] native_parser_test (8/8 regression checks)\n";
   return 0;
 }

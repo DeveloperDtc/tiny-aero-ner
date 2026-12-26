@@ -7,6 +7,10 @@ All notable changes to `@datacomvn/tiny-aero-ner` are documented in this file.
 ### Changed
 - **Text NER speed:** the pointwise layers of the SepCNN blocks (about 90% of inference time) now use weights packed at load time, 128-bit vectors (NEON/SSE via Clang vector extensions, no intrinsics) and a vectorized GELU. Outputs are unchanged on the 1,040 benchmark messages for both the v1 and v2 models (largest confidence difference `1.5e-4`), and memory after `loadModel()` is unchanged. Measured `~2.6x` faster on an x86-64 server at `-O2`; not measured on a phone yet.
 
+### Fixed
+- **Text NER passenger type:** a general child title (`bé`, `em bé`, `Mstr`, `Miss`, `CHD`) next to a DOB under 2 years no longer raises `PAX_TYPE_AGE_MISMATCH`; the DOB decides and `type` is accepted as `INF`. `INF` with an older DOB and adult/child contradictions still go to review. The Excel reader is unchanged: its explicit type column must still match the DOB.
+- **Text NER column paste:** when names are listed on some lines and dates or documents on others, the paired fields now go to review with `COLUMN_PASTE_REVIEW` instead of being accepted on row order alone. Values are unchanged.
+
 ## [2.0.0] - 2026-12-24
 
 First unified release combining **Text NER (C++20)**, **built-in `.xlsx` Excel import (`fflate`)**, **OS-native Vision / ML Kit unbundled OCR & QR**, and the **pure-TS identity document parser (`/id-doc`)** in a single npm package.

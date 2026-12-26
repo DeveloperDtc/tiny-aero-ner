@@ -826,6 +826,31 @@ ChunkResult parseSingleChunk(Pnr2Engine& engine,
     }
   }
 
+  // Column paste: names listed on some lines, dates or documents on others. When a link to another line
+  // jumps over someone else's name, row order alone decided the pairing, so every cross-line pair of
+  // that kind goes to review. Pure geometry on model spans; the values themselves are not changed.
+  auto lineOf = [&doc](int32_t tok) { return doc.tokens[static_cast<size_t>(tok)].lineIdx; };
+  auto flagColumnPaste = [&](auto&& linkedSpan, auto&& reasonsOf) {
+    bool columnPaste = false;
+    std::vector<size_t> crossLine;
+    for (size_t i = 0; i < names.size(); ++i) {
+      const Pnr2Engine::NeuralSpan* attr = linkedSpan(drafts[i]);
+      const int32_t nameTok = names[i].span.tStart;
+      if (attr == nullptr || lineOf(attr->tStart) == lineOf(nameTok)) continue;
+      crossLine.push_back(i);
+      const auto [from, to] = std::minmax(nameTok, attr->tStart);
+      for (size_t j = 0; j < names.size() && !columnPaste; ++j) {
+        columnPaste = names[j].span.tStart > from && names[j].span.tStart < to;
+      }
+    }
+    if (!columnPaste) return;
+    for (const size_t i : crossLine) addUnique(reasonsOf(drafts[i]), "COLUMN_PASTE_REVIEW");
+  };
+  flagColumnPaste([](const Draft& d) { return d.hasDob ? &d.dob.span : nullptr; },
+                  [](Draft& d) -> auto& { return d.dob.parsed.reasons; });
+  flagColumnPaste([](const Draft& d) { return d.hasDoc ? &d.doc.span : nullptr; },
+                  [](Draft& d) -> auto& { return d.doc.parsed.reasons; });
+
   static constexpr const char* GENDER_STR[3] = {"", "M", "F"};
   static constexpr const char* TYPE_STR[4] = {"", "ADT", "CHD", "INF"};
 
@@ -937,7 +962,10 @@ ChunkResult parseSingleChunk(Pnr2Engine& engine,
         px.type = {"review", tType, "crf", 0.55, true, tSpan.first, tSpan.second, {"DOB_OUT_OF_RANGE"}, {}};
       }
     } else if (!ageType.empty()) {
-      if (!tType.empty() && tType != ageType) {
+      // The title head labels every general child title (`be`, `em be`, `mstr`, `miss`) CHD, so CHD next
+      // to an infant DOB is not a contradiction: the DOB decides. INF is specific and still conflicts.
+      const bool childTitleForInfant = tType == "CHD" && ageType == "INF";
+      if (!tType.empty() && tType != ageType && !childTitleForInfant) {
         px.type = {"review", ageType, "derived", 0.65, true, tSpan.first, tSpan.second, {"PAX_TYPE_AGE_MISMATCH"}, {tType}};
       } else {
         const int cccdYear = (d.hasDoc && d.doc.parsed.docType == "CCCD") ? d.doc.parsed.cccdBirthYear : 0;
