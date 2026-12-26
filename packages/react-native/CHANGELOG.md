@@ -6,7 +6,7 @@ All notable changes to `@datacomvn/tiny-aero-ner` are documented in this file.
 
 ### Added
 - **Straightening tilted and small ID photos:** when the first pass finds no QR, the document is straightened, enlarged and read again. iOS corrects perspective (Vision + Core Image); Android rotates, crops and enlarges along the text lines.
-- **MRZ line model:** MRZ rows are read a second time by the FastMRZ model (Apache-2.0, INT8, `606,420` bytes, `THIRD_PARTY_NOTICES.md`) in the library's own C++, without ONNX Runtime. Check digits, printed name/number checks and `accepted`/`review` rules do not change. On simulated images of fake documents (macOS Vision), correct MRZ reads went from `119` to `144` of 144 normal photos and from `50` to `100` of 120 hard ones, with 0 wrong `accepted`. Not measured on phones or real cards yet.
+- **MRZ line model:** MRZ rows are read a second time by the FastMRZ model (Apache-2.0, INT8, `606,420` bytes, `THIRD_PARTY_NOTICES.md`) in the library's own C++, without ONNX Runtime. Check digits, printed name/number checks and `accepted`/`review` rules do not change. On simulated images of fake documents, correct MRZ reads went from `119` to `144` (Vision on macOS) and from `71` to `143` (ML Kit on an Android 17 emulator) of 144 normal photos, and from `50` to `102` and `12` to `93` of 120 hard ones, with 0 wrong `accepted`. Not measured on phones or real cards yet.
 - **`openDocumentScanner({ pageLimit })`:** opens Google's document scan screen on Android and returns photo URIs for `scanDocuments()`. Returns `unavailable` on iOS and without Google Play Services.
 
 ### Changed
@@ -16,6 +16,7 @@ All notable changes to `@datacomvn/tiny-aero-ner` are documented in this file.
 
 ### Fixed
 - **Android app build:** `android/build.gradle` no longer sets the codegen `libraryName`. The React Native CLI used it to make the host app include `DatacomvnTinyAeroNerSpecs.h`, which this Nitro-only library never generates. If a build still reports the missing header, delete the app's `android/build/generated/autolinking` folder once.
+- **Android release builds with R8 on AGP 9:** the library now keeps the constructors of the ML Kit registrars. R8 removed them, so every scan failed and `getOcrStatus()` reported `MODEL_NOT_READY`.
 - **iOS OCR:** when Vision cannot run its QR request (the iOS simulator, for example), the scan now keeps the text instead of returning `OCR_READ_FAILED`.
 - **Text NER passenger type:** a general child title (`bé`, `em bé`, `Mstr`, `Miss`, `CHD`) next to a DOB under 2 years no longer raises `PAX_TYPE_AGE_MISMATCH`; the DOB decides and `type` is accepted as `INF`. `INF` with an older DOB and adult/child contradictions still go to review. The Excel reader is unchanged: its explicit type column must still match the DOB.
 - **Text NER column paste:** when names are listed on some lines and dates or documents on others, the paired fields now go to review with `COLUMN_PASTE_REVIEW` instead of being accepted on row order alone. Values are unchanged.

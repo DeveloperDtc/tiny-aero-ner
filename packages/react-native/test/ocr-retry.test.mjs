@@ -176,3 +176,24 @@ test('openDocumentScanner passes the page limit and never throws', async () => {
     uris: [],
   });
 });
+
+test('on a tie the MRZ model wins, unless its name row has digits', async () => {
+  // Back of a CCCD: always review, so both readings tie.
+  const rows = [
+    'IDVNM1916649781031191664978<<1',
+    '9104118F3503155VNM<<<<<<<<<<<6',
+  ];
+  const scan = (ocrName, modelName) =>
+    scanOnce({
+      textLines: ['Date, month, year: 10/05/2021', ...rows, ocrName],
+      mrzLines: [...rows, modelName],
+    });
+  const clean = 'DANG<<QUOC<HUONG<<<<<<<<<<<<<<';
+
+  const model = await scan('DANG<<QUOC<HUONG<<<<<<<<<<<RK<', clean);
+  assert.equal(model.status, 'review');
+  assert.equal(model.passenger?.fullName, 'DANG QUOC HUONG');
+
+  const ocr = await scan(clean, 'PANG<<QUOC<HUXNG<<<<<<<<<2<222');
+  assert.equal(ocr.passenger?.fullName, 'DANG QUOC HUONG');
+});

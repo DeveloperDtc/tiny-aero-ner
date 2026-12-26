@@ -98,14 +98,18 @@
   - Khi lượt đầu không thấy QR: nắn phẳng, phóng to giấy tờ rồi đọc lại QR và chữ. iOS dùng Vision + Core Image. ML Kit trên Android không tìm được khung giấy tờ trong ảnh có sẵn, nên chỉ xoay, cắt và phóng to theo góc dòng chữ; ảnh chụp mới có thể dùng màn quét của Google qua `openDocumentScanner()`.
   - Thêm **một ngoại lệ duy nhất** cho lệnh cấm model OCR: model đọc dòng MRZ của FastMRZ (Apache-2.0, 600.166 tham số), đổi sang INT8 (`assets/mrz_ocr.bin`, 606.420 byte) và chạy bằng `cpp/MrzReader.cpp`. Không dùng ONNX Runtime.
   - Model chỉ cung cấp chữ. Số kiểm tra, đối chiếu tên và số in, cùng quyết định `accepted`/`review` vẫn ở `src/id-doc/`.
-- **Kết quả đo:** ảnh **mô phỏng**, giấy tờ giả, chạy Vision trên macOS bằng đúng mã Swift + C++ của thư viện. Đúng nghĩa là số giấy tờ, họ tên và ngày sinh đều đúng.
+- **Kết quả đo:** ảnh **mô phỏng**, giấy tờ giả, chạy bằng đúng mã native của thư viện: Vision trên macOS, và ML Kit trên máy ảo Android 17. Đúng nghĩa là số giấy tờ, họ tên và ngày sinh đều đúng.
 
-| Ảnh MRZ (mặt sau CCCD + hộ chiếu) | Trước | + Nắn phẳng | + Nắn phẳng + MRZ | Tự nhận sai |
-|---|---|---|---|---|
-| Bộ thường (144 ảnh) | 119 | 139 | **144** | 0 |
-| Bộ khó: nghiêng, lóa, nhòe, 900 px (120 ảnh) | 50 | 61 | **100** | 0 |
+| Ảnh MRZ (mặt sau CCCD + hộ chiếu) | Nền tảng | Trước | + Nắn phẳng | + Nắn phẳng + MRZ | Tự nhận sai |
+|---|---|---|---|---|---|
+| Bộ thường (144 ảnh) | iOS (Vision) | 119 | 139 | **144** | 0 |
+| | Android (ML Kit) | 71 | 79 | **143** | 0 |
+| Bộ khó: nghiêng, lóa, nhòe, 900 px (120 ảnh) | iOS (Vision) | 50 | 61 | **102** | 0 |
+| | Android (ML Kit) | 12 | 20 | **93** | 0 |
 
-- **Giới hạn:** ảnh lóa che mất chữ vẫn không đọc được. Mặt trước CCCD có QR nhòe hoặc ảnh 900 px không cải thiện: đúng 5/20 mỗi nhóm, và hầu hết vẫn phải xem lại vì đọc từ chữ in chứ không từ QR. Chưa đo trên điện thoại, Android và giấy tờ thật; cổng kiểm tra giấy tờ thật ở ADR-008 vẫn giữ nguyên.
+- **Khi các cách đọc hòa điểm:** lấy bản của model, vì OCR hệ điều hành hay biến `<` thành chữ rồi dính vào tên; trừ khi dòng tên của model có chữ số. Luật này chọn trên chính các ảnh ở bảng trên.
+- **Cách đo Android:** máy ảo không có Play Store nên không tải được model ML Kit; bản đo gắn thêm model ML Kit vào APK bằng script tạm, không nằm trong repo. Màn quét của Google chưa chạy được trên máy ảo này.
+- **Giới hạn:** ảnh lóa che mất chữ vẫn không đọc được. Mặt trước CCCD có QR nhòe hoặc ảnh 900 px không cải thiện: iOS đúng 5/20 mỗi nhóm và hầu hết phải xem lại, Android 0/20. Chưa đo trên điện thoại và giấy tờ thật; cổng kiểm tra giấy tờ thật ở ADR-008 vẫn giữ nguyên.
 
 ---
 

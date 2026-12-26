@@ -128,14 +128,21 @@ function parseRawScan(
 ): DocumentResult {
   const qrPayloads = raw.qrPayloads ?? [];
   const mrzLines = raw.mrzLines ?? [];
-  const readings = [raw.textLines ?? []];
+  let readings = [raw.textLines ?? []];
   if (raw.flatTextLines?.length) {
     readings.push(raw.flatTextLines);
   }
   if (mrzLines.length > 0) {
-    for (const lines of [...readings]) {
-      readings.push([...lines.filter((ln) => !/[<«‹]/.test(ln)), ...mrzLines]);
-    }
+    const modelReadings = readings.map((lines) => [
+      ...lines.filter((ln) => !/[<«‹]/.test(ln)),
+      ...mrzLines,
+    ]);
+    // The earlier reading wins a tie. OS OCR often turns `<` into letters that end up in the name, so the model
+    // goes first, unless its own name row has digits (never valid there): then it misread that row.
+    const hasCleanNameRow = mrzLines.some((ln) => /^[A-Z<]+$/.test(ln));
+    readings = hasCleanNameRow
+      ? [...modelReadings, ...readings]
+      : [...readings, ...modelReadings];
   }
   return pickBest(
     readings.map((textLines) =>

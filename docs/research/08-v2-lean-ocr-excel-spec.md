@@ -32,7 +32,7 @@
 
 1. Exact QR field ordering beyond field `[7]` on Thẻ Căn cước 2024 (including under-14 cards).
 2. MRZ expiry representation (`<<<<<<` vs `999999` vs `991231`) on indefinite-expiry Vietnamese cards.
-3. Android Gradle Debug + **Release (R8/minified)** builds (unbundled Play Services), plus devices without Google Play Services (`PLAY_SERVICES_UNAVAILABLE`).
+3. Unbundled ML Kit download on a device with the Play Store (Debug and Release/R8 builds pass, and an R8 build scans on an Android 17 emulator with test-only bundled models), plus devices without Google Play Services (`PLAY_SERVICES_UNAVAILABLE`).
 4. iOS device build (`pod install` + HEIC + all 8 EXIF orientations + filenames with spaces/Vietnamese/`#`, on iOS 15/16 if supported and current iOS).
 5. ~~Join MRZ fragments on the same row in native code (Opus 5.6 P1-1).~~ Done in `MrzReader` (ADR-011) for rows sent to the MRZ model.
 6. LBA integration note: pass raw URI directly from `expo-image-picker` (avoid `src/utils/file/index.ts:611` pre-converting all HEIC images via `Promise.all`).
