@@ -18,7 +18,6 @@ import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -29,7 +28,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -43,7 +41,7 @@ import kotlin.math.roundToInt
  * - Lazy singleton QR `BarcodeScanner` + `TextRecognizer` clients (closed on dispose).
  * - Unbundled Play Services readiness check via `GoogleApiAvailability` + `ModuleInstallClient`
  *   returning `PLAY_SERVICES_UNAVAILABLE` or `MODEL_NOT_READY` explicitly.
- * - Top-to-bottom sorted text lines and bounded `Tasks.await` timeouts.
+ * - Hands the decoded photo to `DocumentImageReader` (QR, text, straightening, MRZ).
  *
  * Zero QR/MRZ parsing in Kotlin; zero PII logging.
  */
@@ -60,8 +58,6 @@ class HybridTinyAeroNerOcr : HybridTinyAeroNerOcrSpec() {
       .build()
     BarcodeScanning.getClient(options)
   }
-
-  private data class PositionedLine(val top: Int, val left: Int, val text: String)
 
   override fun getOcrStatus(): Promise<String> {
     return Promise.parallel {
@@ -147,118 +143,35 @@ class HybridTinyAeroNerOcr : HybridTinyAeroNerOcrSpec() {
         return@parallel errorJson("Failed to decode image from URI.")
       } ?: return@parallel errorJson("Failed to decode image from URI.")
 
-      // Track how many owners still reference `bitmap` (barcodeTask + textTask + outer scope)
-      // so neither a timeout nor the upscale retry can race with `bitmap.recycle()`.
-      val primaryRefs = AtomicInteger(3)
-      val releasePrimary = {
-        if (primaryRefs.decrementAndGet() == 0) {
-          try {
-            bitmap.recycle()
-          } catch (_: Exception) {
-          }
-        }
-      }
-
       try {
         val width = bitmap.width
         val height = bitmap.height
-        val image = InputImage.fromBitmap(bitmap, 0)
-
-        // Launch both ML Kit tasks concurrently and attach safe completion recyclers.
-        val barcodeTask = barcodeScanner.process(image).addOnCompleteListener {
-          releasePrimary()
-        }
-        val textTask = textRecognizer.process(image).addOnCompleteListener {
-          releasePrimary()
-        }
-        val barcodes = Tasks.await(barcodeTask, 15L, TimeUnit.SECONDS)
-        val textResult = Tasks.await(textTask, 15L, TimeUnit.SECONDS)
-
-        val qrArray = JSONArray()
-        for (barcode in barcodes) {
-          val value = barcode.rawValue
-          if (!value.isNullOrEmpty()) {
-            qrArray.put(value)
-          }
-        }
-
-        // Mirror iOS small-image QR fallback: retry QR-only on an upscaled bitmap
-        // (max 3x, capped at 3072 px) when a 320-1799 px photo yields no QR.
-        val longEdge = max(width, height)
-        if (qrArray.length() == 0 && longEdge in 320..1799) {
-          val targetMax = min(3072, longEdge * 3)
-          val scale = targetMax.toFloat() / longEdge.toFloat()
-          val newW = max(1, (width * scale).roundToInt())
-          val newH = max(1, (height * scale).roundToInt())
-          try {
-            val retryBitmap = Bitmap.createScaledBitmap(bitmap, newW, newH, true)
-            val retryImage = InputImage.fromBitmap(retryBitmap, 0)
-            val retryTask = barcodeScanner.process(retryImage).addOnCompleteListener {
-              if (retryBitmap !== bitmap) {
-                try {
-                  retryBitmap.recycle()
-                } catch (_: Exception) {
-                }
-              }
-            }
-            val retryBarcodes = Tasks.await(retryTask, 10L, TimeUnit.SECONDS)
-            for (barcode in retryBarcodes) {
-              val value = barcode.rawValue
-              if (!value.isNullOrEmpty()) {
-                qrArray.put(value)
-              }
-            }
-          } catch (_: OutOfMemoryError) {
-            // Best-effort fallback; keep primary text OCR output intact.
-          } catch (_: Exception) {
-            // Best-effort fallback; keep primary text OCR output intact.
-          }
-        }
-
-        val lines = mutableListOf<PositionedLine>()
-        for (block in textResult.textBlocks) {
-          for (line in block.lines) {
-            val trimmed = line.text.trim()
-            if (trimmed.isNotEmpty()) {
-              val box = line.boundingBox
-              lines.add(PositionedLine(box?.top ?: 0, box?.left ?: 0, trimmed))
-            }
-          }
-        }
-        // Group into horizontal rows before sorting left-to-right (strictly transitive,
-        // preventing TimSort IllegalArgumentException on dense/skewed layouts).
-        val byTop = lines.sortedBy { it.top }
-        val rows = mutableListOf<MutableList<PositionedLine>>()
-        for (entry in byTop) {
-          val lastRow = rows.lastOrNull()
-          if (lastRow != null && kotlin.math.abs(entry.top - lastRow.first().top) <= 12) {
-            lastRow.add(entry)
-          } else {
-            rows.add(mutableListOf(entry))
-          }
-        }
-        val linesArray = JSONArray()
-        for (row in rows) {
-          row.sortBy { it.left }
-          for (entry in row) {
-            linesArray.put(entry.text)
-          }
-        }
-
-        val elapsed = SystemClock.elapsedRealtime() - startMs
+        val reading = DocumentImageReader(context, textRecognizer, barcodeScanner).read(bitmap)
         JSONObject()
-          .put("qrPayloads", qrArray)
-          .put("textLines", linesArray)
+          .put("qrPayloads", JSONArray(reading.qrPayloads))
+          .put("textLines", JSONArray(reading.textLines))
+          .put("flatTextLines", JSONArray(reading.flatTextLines))
+          .put("mrzLines", JSONArray(reading.mrzLines))
           .put("width", width)
           .put("height", height)
-          .put("nativeMs", elapsed)
+          .put("nativeMs", SystemClock.elapsedRealtime() - startMs)
           .toString()
       } catch (_: Exception) {
         errorJson("ML Kit OCR request failed.")
-      } finally {
-        releasePrimary()
       }
     }
+  }
+
+  override fun openDocumentScanner(pageLimit: Double): Promise<String> {
+    val pages = if (pageLimit.isFinite()) pageLimit.roundToInt().coerceIn(1, 20) else 1
+    val promise = Promise<String>()
+    val context = NitroModules.applicationContext
+    if (context == null) {
+      promise.resolve(DocumentScanner.unavailable())
+    } else {
+      DocumentScanner.open(context, pages) { promise.resolve(it) }
+    }
+    return promise
   }
 
   private fun openInputStream(context: Context, rawUri: String): InputStream? {

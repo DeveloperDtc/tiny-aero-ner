@@ -2,3 +2,6 @@
     public <init>();
     *;
 }
+-keepclasseswithmembernames class com.margelo.nitro.datacomvn.tinyaeroner.MrzNative {
+    native <methods>;
+}

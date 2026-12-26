@@ -22,7 +22,7 @@
 7. **[07-track-a-end-to-end-nitro-v2.md](07-track-a-end-to-end-nitro-v2.md)**
    **Track A v2 (`aab36a7`) — End-to-End Nitro C++20 (`parse()`, `516.8 KB` INT8, 4 heads, 0 JS heuristics):** `Tokenizer.cpp` (`132/132` VN NFD→NFC), dynamic `Pnr2Engine.cpp`, `NativeParser.cpp`, bảng benchmark 6 tập zero-heuristic `v1` vs `v2`, độ trễ `-O3` + JSI `0.14 ms`, và kiểm toán 3 lượt `PASS` từ `gemini-4-neon`.
 8. **[08-v2-lean-ocr-excel-spec.md](08-v2-lean-ocr-excel-spec.md)**
-   **ADR-008 — v2 Lean (Unified Package: Text NER + Excel + OCR/QR):** Đồng thuận Round 2 & review kép (`claude-opus-5-6` + `gemini-4-neon`): bỏ hết model Hugging Face / ONNX Runtime, **gộp toàn bộ vào 1 package `@datacomvn/tiny-aero-ner`** (`packages/react-native/` + `example/` bên trong) gồm Text NER C++20, Excel `.xlsx` (`fflate`), OCR/QR native unbundled (`~0 KB` iOS / `~0.46 MB` Android), và parser QR/MRZ thuần TS đã vá toàn bộ lỗi P0/P1/P2.
+   **ADR-008 — v2 Lean (Unified Package: Text NER + Excel + OCR/QR):** Đồng thuận Round 2 & review kép (`claude-opus-5-6` + `gemini-4-neon`): bỏ hết model Hugging Face / ONNX Runtime, **gộp toàn bộ vào 1 package `@datacomvn/tiny-aero-ner`** (`packages/react-native/` + `example/` bên trong) gồm Text NER C++20, Excel `.xlsx` (`fflate`), OCR/QR native unbundled (`~0 KB` iOS / `~0.46 MB` Android), và parser QR/MRZ thuần TS đã vá toàn bộ lỗi P0/P1/P2. ADR-011 (trong tài liệu 05) bổ sung nắn phẳng giấy tờ và model dòng MRZ `~0.6 MB`.
 
 ## Liên kết nhanh
 

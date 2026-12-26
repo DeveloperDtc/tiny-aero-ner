@@ -16,13 +16,16 @@ Pod::Spec.new do |s|
   s.source_files = [
     "ios/**/*.{swift}",
     "ios/**/*.{m,mm}",
-    "cpp/*.{hpp,cpp}",
+    "cpp/*.{h,hpp,cpp}",
   ]
+  # The only hand-written header Swift needs (plain C).
+  s.public_header_files = ["cpp/MrzReaderC.h"]
+  s.resource_bundles = { "DatacomvnTinyAeroNerAssets" => ["assets/*.bin"] }
   s.exclude_files = [
     "cpp/tests/**/*",
   ]
 
-  s.frameworks = "Vision", "ImageIO", "CoreGraphics"
+  s.frameworks = "Vision", "ImageIO", "CoreGraphics", "CoreImage"
 
   s.dependency 'React-jsi'
   s.dependency 'React-callinvoker'

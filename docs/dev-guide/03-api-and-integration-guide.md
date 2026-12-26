@@ -180,6 +180,7 @@ Tất cả đều nằm chung trong **1 gói duy nhất `@datacomvn/tiny-aero-ne
 
 ```ts
 import {
+  openDocumentScanner,
   readPassengersFromXlsx,
   scanDocument,
   scanDocuments,
@@ -187,10 +188,16 @@ import {
 
 const excelRes = readPassengersFromXlsx(xlsxBytes, { flightDate: '2026-08-20' });
 const idRes = await scanDocument(imageUri, { flightDate: '2026-08-20' });
+
+// Chỉ Android: màn quét của Google, dành cho ảnh chụp mới
+const scan = await openDocumentScanner({ pageLimit: 2 });
+if (scan.status === 'ok') {
+  const results = await scanDocuments(scan.uris);
+}
 ```
 
 - **Excel (`.xlsx`):** thuần TS + `fflate`, không dùng `xlsx@0.18.5`.
-- **OCR / QR:** Apple Vision (`~0 KB` iOS) / Android ML Kit unbundled Play Services (`~0.46 MB`, không đính kèm model bundled); logic parse QR/MRZ thuần TS (cũng có ở `/id-doc`). Xem chi tiết tại [ADR-008](../research/08-v2-lean-ocr-excel-spec.md) và app mẫu [`packages/react-native/example/`](../../packages/react-native/example/README.md).
+- **OCR / QR:** Apple Vision (`~0 KB` iOS) / Android ML Kit unbundled Play Services (`~0.46 MB`, không đính kèm model ML Kit) + model dòng MRZ `~0.6 MB`; ảnh không thấy QR được nắn phẳng rồi đọc lại; logic parse QR/MRZ thuần TS (cũng có ở `/id-doc`). `openDocumentScanner()` trả `unavailable` trên iOS và máy không có Google Play Services: khi đó dùng màn chụp ảnh của app. Xem chi tiết tại [ADR-008](../research/08-v2-lean-ocr-excel-spec.md) và app mẫu [`packages/react-native/example/`](../../packages/react-native/example/README.md).
 
 ---
 

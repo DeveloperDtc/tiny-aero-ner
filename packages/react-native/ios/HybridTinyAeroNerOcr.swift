@@ -2,22 +2,33 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import NitroModules
-import Vision
 
 /**
  * Apple Vision implementation of `TinyAeroNerOcr`.
  *
- * Responsibilities (intentionally minimal):
- * - Single-pass EXIF-aware downscaled decode via `CGImageSourceCreateThumbnailAtIndex`
- *   (supports HEIC/JPEG/PNG with zero full-res bitmap redraw and zero ROI crop).
- * - QR barcode detection (`VNDetectBarcodesRequest`).
- * - Text-line recognition (`VNRecognizeTextRequest`, `.accurate`, `usesLanguageCorrection = false`
- *   so MRZ and alphanumeric codes are not autocorrected into dictionary words),
- *   sorted top-to-bottom by bounding box so MRZ lines stay in reading order.
+ * Decodes the photo once, EXIF-aware and downscaled (`CGImageSourceCreateThumbnailAtIndex`: HEIC/JPEG/PNG
+ * without a full-resolution bitmap), then hands it to `DocumentImageReader`.
  *
  * Zero QR/MRZ parsing in Swift; zero PII logging.
  */
 public final class HybridTinyAeroNerOcr: HybridTinyAeroNerOcrSpec {
+  /// Loaded once and kept for the life of the app (~2.5 MB). Nil only if the resource bundle is missing:
+  /// scanning then still works with Vision alone.
+  private static let mrzReader: OpaquePointer? = {
+    let name = "DatacomvnTinyAeroNerAssets"
+    let hosts = [Bundle(for: HybridTinyAeroNerOcr.self), Bundle.main]
+    for host in hosts {
+      if let bundleUrl = host.url(forResource: name, withExtension: "bundle"),
+         let modelUrl = Bundle(url: bundleUrl)?.url(forResource: "mrz_ocr", withExtension: "bin"),
+         let model = try? Data(contentsOf: modelUrl) {
+        return model.withUnsafeBytes {
+          tiny_mrz_create($0.bindMemory(to: UInt8.self).baseAddress, model.count)
+        }
+      }
+    }
+    return nil
+  }()
+
   public override init() {
     super.init()
   }
@@ -42,98 +53,19 @@ public final class HybridTinyAeroNerOcr: HybridTinyAeroNerOcrSpec {
           return Self.errorJson("Failed to decode image from URI.")
         }
 
-        let barcodeRequest = VNDetectBarcodesRequest()
-        barcodeRequest.symbologies = [.qr]
-
-        let textRequest = VNRecognizeTextRequest()
-        textRequest.recognitionLevel = .accurate
-        textRequest.usesLanguageCorrection = false
-        if let supported = try? textRequest.supportedRecognitionLanguages() {
-          let desired = ["vi-VN", "en-US"].filter { supported.contains($0) }
-          if !desired.isEmpty {
-            textRequest.recognitionLanguages = desired
-          }
-        } else {
-          textRequest.recognitionLanguages = ["en-US"]
-        }
-
-        // Image is already oriented upright by `kCGImageSourceCreateThumbnailWithTransform`.
-        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
+        let reading: DocumentReading
         do {
-          try handler.perform([barcodeRequest, textRequest])
+          reading = try DocumentImageReader.read(cgImage, mrzReader: Self.mrzReader)
         } catch {
           return Self.errorJson("Vision OCR request failed.")
         }
 
-        var qrPayloads: [String] = []
-        if let barcodeResults = barcodeRequest.results {
-          for obs in barcodeResults {
-            if let payload = obs.payloadStringValue, !payload.isEmpty {
-              qrPayloads.append(payload)
-            }
-          }
-        }
-
-        // Real-world fix (verified on iPhone 12 mini): Apple Vision's QR detector
-        // misses dense Vietnamese CCCD QRs on 960-1300 px images (Safari/Zalo saves)
-        // because each module is only ~2-3 px. Retry QR-only on an upscaled copy
-        // (max 3x, capped at 3072 px) when the first pass found no QR.
-        let longEdge = max(cgImage.width, cgImage.height)
-        if qrPayloads.isEmpty, longEdge >= 320, longEdge < 1800 {
-          let targetMax = min(3072, longEdge * 3)
-          if let upscaled = Self.upscaleImage(cgImage, maxPixelSize: targetMax) {
-            let retryBarcodeRequest = VNDetectBarcodesRequest()
-            retryBarcodeRequest.symbologies = [.qr]
-            let retryHandler = VNImageRequestHandler(
-              cgImage: upscaled,
-              orientation: .up,
-              options: [:]
-            )
-            if (try? retryHandler.perform([retryBarcodeRequest])) != nil,
-               let retryResults = retryBarcodeRequest.results {
-              for obs in retryResults {
-                if let payload = obs.payloadStringValue, !payload.isEmpty {
-                  qrPayloads.append(payload)
-                }
-              }
-            }
-          }
-        }
-
-        // Vision bounding boxes use bottom-left origin: larger `midY` is higher on the page.
-        // Group into horizontal rows (strictly transitive) so tilted cards / split MRZ
-        // fragments sort deterministically top-to-bottom, then left-to-right.
-        let byTop = (textRequest.results ?? []).sorted {
-          $0.boundingBox.midY > $1.boundingBox.midY
-        }
-        var rows: [[VNRecognizedTextObservation]] = []
-        for obs in byTop {
-          if let lastIdx = rows.indices.last,
-             let anchor = rows[lastIdx].first,
-             abs(obs.boundingBox.midY - anchor.boundingBox.midY) <= 0.012 {
-            rows[lastIdx].append(obs)
-          } else {
-            rows.append([obs])
-          }
-        }
-        let orderedTextObs = rows.flatMap { row in
-          row.sorted { $0.boundingBox.minX < $1.boundingBox.minX }
-        }
-
-        var textLines: [String] = []
-        for obs in orderedTextObs {
-          if let candidate = obs.topCandidates(1).first {
-            let trimmed = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-              textLines.append(trimmed)
-            }
-          }
-        }
-
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
         let payload: [String: Any] = [
-          "qrPayloads": qrPayloads,
-          "textLines": textLines,
+          "qrPayloads": reading.qrPayloads,
+          "textLines": reading.textLines,
+          "flatTextLines": reading.flatTextLines,
+          "mrzLines": reading.mrzLines,
           "width": cgImage.width,
           "height": cgImage.height,
           "nativeMs": (elapsedMs * 100).rounded() / 100,
@@ -141,6 +73,11 @@ public final class HybridTinyAeroNerOcr: HybridTinyAeroNerOcrSpec {
         return Self.toJson(payload)
       }
     }
+  }
+
+  /// Android only: photos are already straightened by `DocumentImageReader` here.
+  public func openDocumentScanner(pageLimit: Double) throws -> Promise<String> {
+    return Promise<String>.resolved(withResult: #"{"status":"unavailable","uris":[]}"#)
   }
 
   private static func resolveFileUrl(from raw: String) -> URL? {
@@ -183,33 +120,6 @@ public final class HybridTinyAeroNerOcr: HybridTinyAeroNerOcrSpec {
       kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
     ]
     return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary)
-  }
-
-  private static func upscaleImage(_ image: CGImage, maxPixelSize: Int) -> CGImage? {
-    let longEdge = max(image.width, image.height)
-    guard longEdge > 0, maxPixelSize > longEdge else {
-      return nil
-    }
-    let scale = Double(maxPixelSize) / Double(longEdge)
-    let newWidth = max(1, Int((Double(image.width) * scale).rounded()))
-    let newHeight = max(1, Int((Double(image.height) * scale).rounded()))
-    guard
-      let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-      let context = CGContext(
-        data: nil,
-        width: newWidth,
-        height: newHeight,
-        bitsPerComponent: 8,
-        bytesPerRow: 0,
-        space: colorSpace,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-      )
-    else {
-      return nil
-    }
-    context.interpolationQuality = .high
-    context.draw(image, in: CGRect(x: 0, y: 0, width: newWidth, height: newHeight))
-    return context.makeImage()
   }
 
   private static func toJson(_ dict: [String: Any]) -> String {

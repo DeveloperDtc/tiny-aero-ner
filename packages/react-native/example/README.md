@@ -4,13 +4,13 @@ Vanilla bare **React Native `0.89.1`** example app located at `packages/react-na
 
 - **Text NER C++20** (`parse()`, `516.8 KB` INT8 Track A v2) alongside `Rule v0.5`, `Legacy`, and `So sánh`
 - **Built-in `.xlsx` Excel import** (`readPassengersFromXlsx`, pure-TS + `fflate`)
-- **Built-in OS-native OCR / QR** (`scanDocument()`, Apple Vision / Android ML Kit unbundled) + pure-TS QR/MRZ parser (`parseIdDocument()`)
+- **Built-in OS-native OCR / QR** (`scanDocument()`, Apple Vision / Android ML Kit unbundled, document straightening, MRZ line model) + pure-TS QR/MRZ parser (`parseIdDocument()`)
 
 ## Tabs
 
 - **`Text NER`**: 4 engine modes (`Rule v0.5`, `Neural AI`, `Legacy cũ`, `So sánh`) + **15 presets** (`src/demo/presets.ts`).
 - **`Excel`**: Pick real `.xlsx` files from device (`@react-native-documents/picker` → `readPassengersFromXlsx`) or test 5 interactive `.xlsx` presets (`src/demo/sampleXlsx.ts`), including manual column mapping on `needs_mapping`.
-- **`OCR / ID`**: Live status with refresh (`getOcrStatus(true)`), **multi-photo gallery picker** (`react-native-image-picker` with `assetRepresentationMode: 'current'` → `scanDocuments()` auto-dedupe), **camera capture** (`scanDocument()`), manual URI input, field-level `(review)` badges for printed OCR enrichments (`Ngày cấp`, `Nơi cấp`, `HSD`, `Quê quán`), plus 5 pure-TS QR/MRZ presets (`CCCD 2021`, `Căn cước 2024 >7 trường`, `TD3` matching / 1-char repair `O→0`, `CMND_NO_LONGER_VALID`).
+- **`OCR / ID`**: Live status with refresh (`getOcrStatus(true)`), **multi-photo gallery picker** (`react-native-image-picker` with `assetRepresentationMode: 'current'` → `scanDocuments()` auto-dedupe), **camera capture** (`scanDocument()`), **Google's scan screen on Android** (`openDocumentScanner()`), manual URI input, field-level `(review)` badges for printed OCR enrichments (`Ngày cấp`, `Nơi cấp`, `HSD`, `Quê quán`), plus 5 pure-TS QR/MRZ presets (`CCCD 2021`, `Căn cước 2024 >7 trường`, `TD3` matching / 1-char repair `O→0`, `CMND_NO_LONGER_VALID`).
 - **`Số liệu`**: Track A v2 benchmarks, 4-head parity, latency, unified package overview, and synthetic-data caveats.
 
 ## Run Locally

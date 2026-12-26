@@ -6,8 +6,9 @@
 /Users/datacom/Desktop/PassengerNER
 ├── packages/react-native/      # 1 package duy nhất @datacomvn/tiny-aero-ner
 │   ├── cpp/                    # Tokenizer.cpp, Pnr2Engine.cpp, NativeParser.cpp, HybridTinyAeroNer.cpp
-│   ├── ios/ & android/         # Apple Vision / Android ML Kit unbundled (~0 KB iOS / ~0.46 MB Android)
+│   ├── ios/ & android/         # Apple Vision / Android ML Kit unbundled (~0 KB iOS / ~0.46 MB Android), nắn phẳng giấy tờ
 │   ├── src/                    # TinyAeroNer*.nitro.ts, NitroRunner, excel/, id-doc/, ocr/
+│   ├── assets/                 # Model đọc dòng MRZ (FastMRZ INT8, ~0.6 MB)
 │   └── example/                # App mẫu bare RN 0.89.1 (Text NER, Excel, OCR / ID, Số liệu)
 ├── models/                     # Artifact PNR2 INT8 dùng chung (web & mobile)
 │   ├── hiersepcnn-v2/          # Track A v2 (516.8 KB, 472,946 params, 4 heads, khuyến nghị)

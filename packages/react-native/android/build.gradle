@@ -30,9 +30,10 @@ apply plugin: "com.facebook.react"
 // Nitro-only library (no TurboModule/Fabric specs): prevent RN Gradle Plugin codegen
 // from scanning `../` (which includes `example/node_modules` and `node_modules`) and
 // emitting duplicate Java classes such as `RNCSafeAreaProviderManagerInterface`.
+// Do not set the codegen library name here: the React Native CLI reads it from this file
+// and makes the host app include a `<name>.h` header that is never generated.
 react {
   jsRootDir = file("../src")
-  libraryName = "DatacomvnTinyAeroNerSpecs"
 }
 
 tasks.matching {
@@ -104,6 +105,11 @@ android {
   buildFeatures {
     prefab true
   }
+
+  sourceSets {
+    // `mrz_ocr.bin`, shared with iOS.
+    main.assets.srcDirs += "../assets"
+  }
 }
 
 dependencies {
@@ -115,4 +121,6 @@ dependencies {
   // Unbundled Play Services ML Kit (~0.26 MB OCR + ~0.2 MB QR): downloaded via Play Services.
   implementation "com.google.android.gms:play-services-mlkit-text-recognition:19.0.1"
   implementation "com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1"
+  // Google's own scan screen (crop + perspective), also unbundled: UI and models live in Play Services.
+  implementation "com.google.android.gms:play-services-mlkit-document-scanner:16.0.0"
 }

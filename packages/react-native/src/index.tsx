@@ -80,10 +80,12 @@ export type {
 export {
   getOcrStatus,
   isOcrAvailable,
+  openDocumentScanner,
   scanDocument,
   scanDocuments,
 } from './ocr';
 export type {
+  DocumentScannerResult,
   OcrStatus,
   RawOcrScanResult,
   ScanDocumentOptions,

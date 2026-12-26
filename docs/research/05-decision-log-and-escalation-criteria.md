@@ -92,6 +92,21 @@
 
 - **Cách đọc bảng:** Đáp án gốc có một phần yêu cầu giới tính suy từ CCCD phải ở `review`, nên điền đúng vẫn bị tính là sai. "Đáp án theo quy tắc mới" bỏ yêu cầu đó cho khách có CCCD 12 số không bị gắn `review`; chỉ áp dụng lúc chấm, không sửa file dữ liệu.
 
+### ADR-011: Nắn phẳng giấy tờ và đọc lại dòng MRZ bằng model FastMRZ
+- **Bối cảnh:** Ảnh chụp nghiêng, xa hoặc mờ làm Apple Vision / ML Kit đọc sai dòng MRZ, nhất là ký tự `<`, nên nhiều ảnh phải nhập tay. Quy tắc cũ cấm mọi model OCR ngoài hệ điều hành.
+- **Quyết định (người dùng duyệt ngày 2026-12-26):**
+  - Khi lượt đầu không thấy QR: nắn phẳng, phóng to giấy tờ rồi đọc lại QR và chữ. iOS dùng Vision + Core Image. ML Kit trên Android không tìm được khung giấy tờ trong ảnh có sẵn, nên chỉ xoay, cắt và phóng to theo góc dòng chữ; ảnh chụp mới có thể dùng màn quét của Google qua `openDocumentScanner()`.
+  - Thêm **một ngoại lệ duy nhất** cho lệnh cấm model OCR: model đọc dòng MRZ của FastMRZ (Apache-2.0, 600.166 tham số), đổi sang INT8 (`assets/mrz_ocr.bin`, 606.420 byte) và chạy bằng `cpp/MrzReader.cpp`. Không dùng ONNX Runtime.
+  - Model chỉ cung cấp chữ. Số kiểm tra, đối chiếu tên và số in, cùng quyết định `accepted`/`review` vẫn ở `src/id-doc/`.
+- **Kết quả đo:** ảnh **mô phỏng**, giấy tờ giả, chạy Vision trên macOS bằng đúng mã Swift + C++ của thư viện. Đúng nghĩa là số giấy tờ, họ tên và ngày sinh đều đúng.
+
+| Ảnh MRZ (mặt sau CCCD + hộ chiếu) | Trước | + Nắn phẳng | + Nắn phẳng + MRZ | Tự nhận sai |
+|---|---|---|---|---|
+| Bộ thường (144 ảnh) | 119 | 139 | **144** | 0 |
+| Bộ khó: nghiêng, lóa, nhòe, 900 px (120 ảnh) | 50 | 61 | **100** | 0 |
+
+- **Giới hạn:** ảnh lóa che mất chữ vẫn không đọc được. Mặt trước CCCD có QR nhòe hoặc ảnh 900 px không cải thiện: đúng 5/20 mỗi nhóm, và hầu hết vẫn phải xem lại vì đọc từ chữ in chứ không từ QR. Chưa đo trên điện thoại, Android và giấy tờ thật; cổng kiểm tra giấy tờ thật ở ADR-008 vẫn giữ nguyên.
+
 ---
 
 ## 2. Tiêu chí nâng cấp có điều kiện (Pre-Registered Escalation Criteria)
@@ -123,7 +138,7 @@ flowchart LR
 ### Lộ trình phát hành & Chiến lược đóng gói (`1` package duy nhất)
 - **`v1` (`1.0.x`, npm hiện có `1.0.0`):** **Text NER** (chat, paste nhiều tin, bảng text, GDS/PNR).
 - **`v1-extend`** *(model `.pnr2` hoán đổi trên `1.x`)*: Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn**.
-- **`v2` (`2.x`, đang hợp nhất trên nhánh `main` — xem [ADR-008](08-v2-lean-ocr-excel-spec.md)):** **1 package duy nhất `@datacomvn/tiny-aero-ner`** (`packages/react-native/` + `example/` bên trong) gồm **Text NER C++20 + import Excel `.xlsx` (`fflate`, không tách `/excel`) + OCR/QR native siêu nhẹ** (Apple Vision `~0 KB` iOS / Android ML Kit unbundled `~0.46 MB`, upscale QR 3× cho ảnh nhỏ) + parser QR/MRZ & fallback chữ in thuần TS (`ocr-text` luôn `review`, bổ sung `issueDate`, `issuePlace`, `placeOfOrigin` với provenance từng trường; hỗ trợ CCCD 2021, Căn cước 2024, hộ chiếu VN & quốc tế).
+- **`v2` (`2.x`, đang hợp nhất trên nhánh `main` — xem [ADR-008](08-v2-lean-ocr-excel-spec.md)):** **1 package duy nhất `@datacomvn/tiny-aero-ner`** (`packages/react-native/` + `example/` bên trong) gồm **Text NER C++20 + import Excel `.xlsx` (`fflate`, không tách `/excel`) + OCR/QR native siêu nhẹ** (Apple Vision `~0 KB` iOS / Android ML Kit unbundled `~0.46 MB`, upscale QR 3× cho ảnh nhỏ, nắn phẳng giấy tờ và model dòng MRZ `~0.6 MB`, xem ADR-011) + parser QR/MRZ & fallback chữ in thuần TS (`ocr-text` luôn `review`, bổ sung `issueDate`, `issuePlace`, `placeOfOrigin` với provenance từng trường; hỗ trợ CCCD 2021, Căn cước 2024, hộ chiếu VN & quốc tế).
 - **`v2-extend`** *(model `.pnr2` hoán đổi trên `2.x`)*: Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn** cho luồng `v2`.
 - **Chiến lược phân phối & định hướng phát triển (chốt cuối cùng):**
   - Hợp nhất toàn bộ vào **1 package npm duy nhất `@datacomvn/tiny-aero-ner`** (không tách riêng gói OCR, không tách `/excel`).

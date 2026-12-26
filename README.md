@@ -6,7 +6,7 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
   1. **`packages/react-native/` (`@datacomvn/tiny-aero-ner`)** — **1 thư viện duy nhất** gồm:
      - **Text NER end-to-end (Nitro C++20):** `parse(rawText, flightDate?, today?)`, `parseAsync()`, `loadModel()` (**0 JS heuristic / 0 regex cue-word / 0 `tryParseGds`**).
      - **Import Excel `.xlsx` thuần TS (`fflate`) tích hợp trực tiếp:** `readPassengersFromXlsx` (**không tách `/excel`**, không dùng `xlsx@0.18.5`).
-     - **OCR & QR native siêu nhẹ:** `scanDocument()`, `scanDocuments()` (Apple Vision `~0 KB` iOS / Android ML Kit **unbundled Play Services `~0.46 MB`**, không đính kèm model bundled) + parser QR/MRZ thuần TS (`parseIdDocument`, `dedupeIdDocumentResults`, cũng có ở subpath `/id-doc`).
+     - **OCR & QR native siêu nhẹ:** `scanDocument()`, `scanDocuments()` (Apple Vision `~0 KB` iOS / Android ML Kit **unbundled Play Services `~0.46 MB`**, không đính kèm model ML Kit) + nắn phẳng giấy tờ và đọc lại dòng MRZ bằng model FastMRZ INT8 `~0.6 MB` (C++ của thư viện, không ONNX Runtime) + parser QR/MRZ thuần TS (`parseIdDocument`, `dedupeIdDocumentResults`, cũng có ở subpath `/id-doc`).
   2. **`packages/react-native/example/` (`@datacomvn/tiny-aero-ner-example`)** — Yarn workspace bare React Native `0.89.1`, demo trọn bộ 4 tab (`Text NER`, `Excel`, `OCR / ID`, `Số liệu`).
   3. **`models/`** — Artifact nhị phân `PNR2` INT8 dùng chung (web hoặc nền tảng khác lấy trực tiếp file trong `models/`):
      - **`models/hiersepcnn-v2/model.pnr2`** (`529,188 B` ≈ `516.8 KB` INT8, **472,946** params, 4 heads gồm `doc_type_head`, **Track A `v3.1`**, SHA-256 `8723985d...407a`).
@@ -52,9 +52,9 @@ Bộ trích xuất thông tin hành khách hàng không (Quick Input NER) **100%
 | **`v2-extend`** *(model `.pnr2` hoán đổi trên `2.x`)* | Bổ sung tách **thông tin liên lạc** và **thông tin xuất hóa đơn** cho luồng `v2`. |
 
 > **Chiến lược phân phối & định hướng phát triển (chốt cuối cùng):**
-> 1. **Gom toàn bộ vào đúng 1 package npm `@datacomvn/tiny-aero-ner`:** vì OCR native unbundled rất nhẹ (`~1.1 KB` gzip JS, `~0 KB` iOS, `~0.46 MB` Android), không cần tách riêng gói OCR hay `/excel` — người dùng chỉ cài 1 thư viện duy nhất.
+> 1. **Gom toàn bộ vào đúng 1 package npm `@datacomvn/tiny-aero-ner`:** vì OCR native unbundled rất nhẹ (`~1.1 KB` gzip JS, `~0 KB` iOS, `~0.46 MB` Android, cộng model dòng MRZ `~0.6 MB`), không cần tách riêng gói OCR hay `/excel` — người dùng chỉ cài 1 thư viện duy nhất.
 > 2. **Hoán đổi model `.pnr2`** (`passengers` vs `extended`) qua cùng `loadModel()` + `parse()` — tránh hoàn toàn bẫy SemVer của nhãn prerelease như `^1.0.0-extend` (`1.0.0-extend < 1.0.0`).
-> 3. **Giữ lõi AI gọn nhẹ, không over-engineering:** không nhúng ONNX/TFLite/Hugging Face OCR models, không đưa text OCR giấy tờ vào `model.pnr2`, từ chối CMND 9 số cũ (`CMND_NO_LONGER_VALID`).
+> 3. **Giữ lõi AI gọn nhẹ, không over-engineering:** không nhúng ONNX Runtime/TFLite/Hugging Face OCR models (ngoại lệ duy nhất: model dòng MRZ `~0.6 MB`, [ADR-011](docs/research/05-decision-log-and-escalation-criteria.md)), không đưa text OCR giấy tờ vào `model.pnr2`, từ chối CMND 9 số cũ (`CMND_NO_LONGER_VALID`).
 
 ---
 

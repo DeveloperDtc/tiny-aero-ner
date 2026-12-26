@@ -17,6 +17,10 @@ export interface OcrStatus {
 export interface RawOcrScanResult {
   readonly qrPayloads?: readonly string[];
   readonly textLines?: readonly string[];
+  /** Text read again after straightening the document. Empty when the first pass found a QR. */
+  readonly flatTextLines?: readonly string[];
+  /** MRZ rows read by the bundled MRZ model, as seen: no check-digit repair. */
+  readonly mrzLines?: readonly string[];
   readonly width?: number;
   readonly height?: number;
   readonly nativeMs?: number;
@@ -90,7 +94,8 @@ export async function getOcrStatus(forceRefresh = false): Promise<OcrStatus> {
 
 function rankDocumentResult(res: DocumentResult): number {
   if (res.status === 'rejected') {
-    return 0;
+    // "This is an old CMND" says more than "nothing found".
+    return res.reasons.includes('CMND_NO_LONGER_VALID') ? 0.5 : 0;
   }
   const isVerified = res.source === 'qr' || res.source?.startsWith('mrz');
   if (isVerified) {
@@ -102,11 +107,51 @@ function rankDocumentResult(res: DocumentResult): number {
   return 1;
 }
 
+/** Higher rank wins, then fewer reasons to review; on a tie the earlier reading stays. */
+function pickBest(results: readonly DocumentResult[]): DocumentResult {
+  return results.reduce((best, next) => {
+    const diff = rankDocumentResult(next) - rankDocumentResult(best);
+    const isBetter =
+      diff > 0 || (diff === 0 && next.reasons.length < best.reasons.length);
+    return isBetter ? next : best;
+  });
+}
+
+/**
+ * Parses every reading of one photo (as taken, straightened, and each with its
+ * MRZ rows replaced by the MRZ model's) and keeps the best one. The model only
+ * supplies text: the same check digits and printed-text checks apply to it.
+ */
+function parseRawScan(
+  raw: RawOcrScanResult,
+  options: ParseIdDocumentOptions
+): DocumentResult {
+  const qrPayloads = raw.qrPayloads ?? [];
+  const mrzLines = raw.mrzLines ?? [];
+  const readings = [raw.textLines ?? []];
+  if (raw.flatTextLines?.length) {
+    readings.push(raw.flatTextLines);
+  }
+  if (mrzLines.length > 0) {
+    for (const lines of [...readings]) {
+      readings.push([...lines.filter((ln) => !/[<«‹]/.test(ln)), ...mrzLines]);
+    }
+  }
+  return pickBest(
+    readings.map((textLines) =>
+      parseIdDocument({ qrPayloads, textLines }, options)
+    )
+  );
+}
+
 /**
  * Scans a single gallery/camera image URI (HEIC/JPEG/PNG, `file://` or `content://`)
  * using OS-native Vision / ML Kit and parses QR/MRZ strictly in pure TypeScript.
  *
- * Never calls `model.pnr2`, never crops to a camera ROI, and never logs PII.
+ * When no QR is readable, the document is straightened and read again, and MRZ
+ * rows are re-read by the bundled MRZ model.
+ *
+ * Never calls `model.pnr2` and never logs PII.
  */
 export async function scanDocument(
   uri: string,
@@ -149,16 +194,10 @@ export async function scanDocument(
       };
     }
 
-    const result = parseIdDocument(
-      {
-        qrPayloads: raw.qrPayloads ?? [],
-        textLines: raw.textLines ?? [],
-      },
-      {
-        flightDate: options?.flightDate,
-        today: options?.today,
-      }
-    );
+    const result = parseRawScan(raw, {
+      flightDate: options?.flightDate,
+      today: options?.today,
+    });
     return {
       result,
       width: raw.width ?? 0,
@@ -211,4 +250,36 @@ export async function scanDocuments(
   }
 
   return (options?.dedupe ?? true) ? dedupeIdDocumentResults(results) : results;
+}
+
+export interface DocumentScannerResult {
+  /**
+   * `unavailable`: iOS, no Google Play Services, or a device Google does not
+   * support (under 1.7 GB RAM). Use your normal image picker instead.
+   */
+  readonly status: 'ok' | 'cancelled' | 'unavailable';
+  /** Local image URIs, ready for `scanDocument` / `scanDocuments`. */
+  readonly uris: readonly string[];
+}
+
+/**
+ * Opens Google's document scan screen on Android (camera or gallery, automatic
+ * crop and perspective correction). On iOS it returns `unavailable`:
+ * `scanDocument` already straightens photos there.
+ */
+export async function openDocumentScanner(options?: {
+  /** Maximum number of photos, 1-20 (default `2`: front and back). */
+  readonly pageLimit?: number;
+}): Promise<DocumentScannerResult> {
+  const hybrid = getTinyAeroNerOcrHybridObject();
+  if (!hybrid) {
+    return { status: 'unavailable', uris: [] };
+  }
+  try {
+    return JSON.parse(
+      await hybrid.openDocumentScanner(options?.pageLimit ?? 2)
+    ) as DocumentScannerResult;
+  } catch {
+    return { status: 'unavailable', uris: [] };
+  }
 }

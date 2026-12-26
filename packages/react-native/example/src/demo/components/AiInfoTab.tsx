@@ -158,8 +158,8 @@ export function AiInfoTab() {
           <Text style={styles.mono}>fflate</Text>), và{' '}
           <Text style={styles.bold}>OCR / QR native</Text> (
           <Text style={styles.mono}>scanDocument()</Text>, Apple Vision ~0 KB /
-          Android ML Kit unbundled ~0.46 MB, parser QR/MRZ thuần TS). Web dùng
-          trực tiếp{' '}
+          Android ML Kit unbundled ~0.46 MB, model dòng MRZ ~0.6 MB, parser
+          QR/MRZ thuần TS). Web dùng trực tiếp{' '}
           <Text style={styles.mono}>models/hiersepcnn-v2/model.pnr2</Text>.
         </Text>
         <Text style={styles.infoText}>

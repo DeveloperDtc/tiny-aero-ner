@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,6 +17,7 @@ import {
   computeMrzCheckDigit,
   getOcrStatus,
   isOcrAvailable,
+  openDocumentScanner,
   parseIdDocument,
   scanDocument,
   scanDocuments,
@@ -135,8 +137,17 @@ const ID_DOC_PRESETS: readonly IdDocPreset[] = [
   },
 ];
 
+type ScanMode = 'gallery' | 'camera' | 'scanner' | 'uri';
+
+const SCAN_MODE_LABELS: Record<ScanMode, string> = {
+  gallery: 'Thư viện',
+  camera: 'Camera',
+  scanner: 'Màn quét Google',
+  uri: 'URI',
+};
+
 interface LiveScanSummary {
-  readonly mode: 'gallery' | 'camera' | 'uri';
+  readonly mode: ScanMode;
   readonly imageCount: number;
   readonly elapsedMs: number;
   readonly results: readonly DocumentResult[];
@@ -187,10 +198,7 @@ export function OcrDemoTab() {
     [preset]
   );
 
-  const runLiveScan = async (
-    mode: 'gallery' | 'camera' | 'uri',
-    assets: readonly Asset[]
-  ) => {
+  const runLiveScan = async (mode: ScanMode, assets: readonly Asset[]) => {
     const uris = assets
       .map((a) => a.uri?.trim() ?? '')
       .filter((u) => u.length > 0);
@@ -269,6 +277,22 @@ export function OcrDemoTab() {
       return;
     }
     await runLiveScan('camera', response.assets ?? []);
+  };
+
+  const handleOpenScanner = async () => {
+    setPickerError('');
+    const response = await openDocumentScanner({ pageLimit: 2 });
+    if (response.status === 'cancelled') return;
+    if (response.status === 'unavailable') {
+      setPickerError(
+        'Máy này không mở được màn quét của Google. Hãy dùng Chụp ảnh.'
+      );
+      return;
+    }
+    await runLiveScan(
+      'scanner',
+      response.uris.map((uri) => ({ uri }))
+    );
   };
 
   const handleScanUri = async () => {
@@ -370,7 +394,8 @@ export function OcrDemoTab() {
           @datacomvn/tiny-aero-ner · OCR / QR tích hợp sẵn
         </Text>
         <Text style={styles.bannerSub}>
-          Apple Vision (iOS ~0 KB) / Android ML Kit unbundled (~0.46 MB). Logic
+          Apple Vision (iOS ~0 KB) / Android ML Kit unbundled (~0.46 MB) + model
+          dòng MRZ (~0.6 MB). Tự nắn phẳng ảnh nghiêng khi không thấy QR. Logic
           parse QR/MRZ thuần TS (OTA-safe), 0 gọi model.pnr2, 0 log PII.
         </Text>
       </View>
@@ -422,6 +447,19 @@ export function OcrDemoTab() {
           >
             <Text style={styles.secondaryBtnText}>Chụp ảnh</Text>
           </Pressable>
+          {Platform.OS === 'android' ? (
+            <Pressable
+              onPress={handleOpenScanner}
+              disabled={scanning}
+              style={[
+                styles.actionBtn,
+                styles.secondaryBtn,
+                scanning && styles.scanBtnDisabled,
+              ]}
+            >
+              <Text style={styles.secondaryBtnText}>Quét giấy tờ</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         <Text style={styles.helperText}>
@@ -458,13 +496,9 @@ export function OcrDemoTab() {
         {liveSummary ? (
           <View style={styles.summaryBox}>
             <Text style={styles.summaryTitle}>
-              {liveSummary.mode === 'gallery'
-                ? 'Thư viện'
-                : liveSummary.mode === 'camera'
-                  ? 'Camera'
-                  : 'URI'}{' '}
-              · {liveSummary.imageCount} ảnh → {liveSummary.results.length} kết
-              quả · {liveSummary.elapsedMs.toFixed(0)} ms
+              {SCAN_MODE_LABELS[liveSummary.mode]} · {liveSummary.imageCount}{' '}
+              ảnh → {liveSummary.results.length} kết quả ·{' '}
+              {liveSummary.elapsedMs.toFixed(0)} ms
             </Text>
             <Text style={styles.meta}>
               Độ phân giải gốc: {liveSummary.resolutions.join(', ')}

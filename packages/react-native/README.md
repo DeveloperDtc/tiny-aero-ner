@@ -102,7 +102,11 @@ const result = readPassengersFromXlsx(xlsxBytes, {
 ### OS-Native OCR & QR (Apple Vision / Android ML Kit Unbundled)
 
 ```ts
-import { scanDocument, scanDocuments } from '@datacomvn/tiny-aero-ner';
+import {
+  openDocumentScanner,
+  scanDocument,
+  scanDocuments,
+} from '@datacomvn/tiny-aero-ner';
 
 // Single gallery/camera image (HEIC/JPEG/PNG, file:// or content://)
 const result = await scanDocument(uri, { flightDate: '2026-08-20' });
@@ -112,11 +116,20 @@ const results = await scanDocuments(uris, {
   flightDate: '2026-08-20',
   onProgress: (done, total) => console.log(`${done}/${total}`),
 });
+
+// Android only: Google's document scan screen, for new photos (crops and straightens them)
+const scan = await openDocumentScanner({ pageLimit: 2 });
+if (scan.status === 'ok') {
+  const scanned = await scanDocuments(scan.uris);
+}
+// 'cancelled': the user closed it. 'unavailable': iOS, or no Google Play Services; use your camera picker.
 ```
 
-- **Minimal binary footprint:** JS wrapper is **`~1.1 KB` gzip**, iOS uses built-in Apple Vision (**`~0 KB` model**), and Android uses **ML Kit Unbundled Play Services** (**`~0.46 MB`** total; no bundled ML Kit models).
+- **Tilted and small photos:** when the first pass finds no QR, the document is straightened, enlarged and read again. iOS corrects perspective with Vision + Core Image. Android rotates, crops and enlarges along the text lines, because ML Kit cannot find a document in an existing photo; use `openDocumentScanner()` for new photos.
+- **MRZ line model:** MRZ rows are read a second time by the FastMRZ model (Apache-2.0, converted to INT8, `~0.6 MB`, see `THIRD_PARTY_NOTICES.md`) in this library's own C++, without ONNX Runtime. It only supplies text: check digits, printed name/number checks and `accepted`/`review` do not change. On simulated images of fake documents (macOS Vision), correct MRZ reads went from `119` to `144` of 144 normal photos and from `50` to `100` of 120 hard ones, with 0 wrong `accepted`. Not measured on phones or real cards yet.
+- **Minimal binary footprint:** JS wrapper is **`~1.1 KB` gzip**, iOS uses built-in Apple Vision (**`~0 KB` model**), and Android uses **ML Kit Unbundled Play Services** (**`~0.46 MB`** for OCR + QR; no bundled ML Kit models), plus the client for Google's scan screen (about `0.3 MB` according to Google). The MRZ model adds `~0.6 MB` on both.
 - **Pure-TS QR/MRZ + printed-text fallback parser (`parseIdDocument`, `dedupeIdDocumentResults`):** exported from both the main entrypoint and `@datacomvn/tiny-aero-ner/id-doc` (OTA-safe). Handles CCCD chip (2021) QR (`issueDate` from slot `[6]`), Thẻ Căn cước (2024) QR (`>= 7` fields, never leaks extra fields), ICAO 9303 MRZ TD1 (VNM 12-digit CCCD only; split-fragment joining, `<+` filler drift, `1DVNM` repair always `review`) & TD3 (`7/3/1` check digits, single-char repair always `review`, mandatory OCR name & printed passport-number cross-check), legacy 9-digit CMND rejection (`CMND_NO_LONGER_VALID`), and a Vietnamese CCCD/Căn cước printed-text fallback (`source: 'ocr-text'`, always `status: 'review'` / `PRINTED_TEXT_FALLBACK`). Optional printed fields (`placeOfOrigin`, `issuePlace`, printed `issueDate`/`expiryDate`) **keep field-level `status: 'review'`** even when enriching a verified QR/MRZ card.
-- **Privacy:** Zero custom ONNX/TFLite models, never feeds raw ID OCR into `model.pnr2`, never logs QR payloads/MRZ/PII. Note: `placeOfOrigin` (`Quê quán`) and `issuePlace` (`Nơi cấp`) are newly returned to callers when requested; residential address (`Nơi thường trú`) is still never returned.
+- **Privacy:** everything runs on the device, no ONNX/TFLite runtime, never feeds raw ID OCR into `model.pnr2`, never logs QR payloads/MRZ/PII. Note: `placeOfOrigin` (`Quê quán`) and `issuePlace` (`Nơi cấp`) are newly returned to callers when requested; residential address (`Nơi thường trú`) is still never returned.
 - **LBA integration note:** Pass the raw URI straight from `expo-image-picker` into `scanDocument(uri)` / `scanDocuments(uris)` — do not pre-convert every HEIC image in JS.
 
 ## Verified Quality (`8db44fe` — `v3.1`)

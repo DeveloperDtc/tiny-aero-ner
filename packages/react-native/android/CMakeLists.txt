@@ -9,10 +9,12 @@ add_library(
         ${PACKAGE_NAME}
         SHARED
         src/main/cpp/cpp-adapter.cpp
+        src/main/cpp/mrz-jni.cpp
         ../cpp/HybridTinyAeroNer.cpp
         ../cpp/Pnr2Engine.cpp
         ../cpp/Tokenizer.cpp
         ../cpp/NativeParser.cpp
+        ../cpp/MrzReader.cpp
 )
 
 # Add Nitrogen specs :)
@@ -28,4 +30,5 @@ target_link_libraries(
         ${PACKAGE_NAME}
         ${LOG_LIB}
         android # <-- Android core
+        jnigraphics # Bitmap pixels for the MRZ reader
 )

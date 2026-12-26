@@ -10,6 +10,7 @@ const mockNitroUrl = 'data:text/javascript,' + encodeURIComponent(`
     return {
       getOcrStatus: async () => JSON.stringify({ platform: 'ios', engine: 'apple-vision', ready: true }),
       scanImageRaw: async (uri, dim) => globalThis.__mockOcrScan(uri, dim),
+      openDocumentScanner: async (pages) => globalThis.__mockScanner(pages),
     };
   }
 `);
@@ -37,7 +38,7 @@ globalThis.__mockOcrScan = (uri, dim) => {
   return responder(uri, dim);
 };
 
-const { scanDocument } = await import('../lib/module/ocr/index.js');
+const { openDocumentScanner, scanDocument } = await import('../lib/module/ocr/index.js');
 
 const OPTS = { flightDate: '2026-08-20', today: '2026-01-10' };
 
@@ -101,4 +102,77 @@ test('P1-1: keeps full ocr-text front when 3200px retry downgrades to back-metad
   assert.deepEqual(dimsCalled, [2048, 3200]);
   assert.equal(res.source, 'ocr-text');
   assert.equal(res.passenger?.documentCode, '001095123456');
+});
+
+const PASSPORT_MRZ = [
+  'P<VNMNGUYEN<<VAN<AN<<<<<<<<<<<<<<<<<<<<<<<<<',
+  'C1234567<0VNM9503157M3205105<<<<<<<<<<<<<<<2',
+];
+const PASSPORT_PRINT = ['Họ và tên', 'NGUYEN VAN AN', 'C1234567'];
+const scanOnce = (raw) => {
+  responder = () =>
+    JSON.stringify({ width: 1200, height: 900, qrPayloads: [], ...raw });
+  return scanDocument('file:///tmp/passport.jpg', OPTS);
+};
+
+test('MRZ model rows replace misread OCR rows; printed text still has to agree', async () => {
+  const misread = ['P<VNMNGUYEN<<VANKAN<<<<<', '<<<<', 'C1234567<OVNM950315'];
+  const base = { textLines: [...PASSPORT_PRINT, ...misread] };
+  assert.equal((await scanOnce(base)).status, 'rejected');
+
+  const ok = await scanOnce({ ...base, mrzLines: PASSPORT_MRZ });
+  assert.equal(ok.status, 'accepted');
+  assert.equal(ok.passenger?.documentCode, 'C1234567');
+  assert.equal(ok.passenger?.fullName, 'NGUYEN VAN AN');
+
+  // The model alone is never enough: no printed name and number -> review.
+  const alone = await scanOnce({ textLines: misread, mrzLines: PASSPORT_MRZ });
+  assert.equal(alone.status, 'review');
+
+  // A wrong character from the model fails the check digit -> review.
+  const wrong = await scanOnce({
+    ...base,
+    mrzLines: [PASSPORT_MRZ[0], PASSPORT_MRZ[1].replace('950315', '950215')],
+  });
+  assert.notEqual(wrong.status, 'accepted');
+});
+
+test('straightened text is used only when it reads better', async () => {
+  const good = [...PASSPORT_PRINT, ...PASSPORT_MRZ];
+  const poor = ['NGUYEN VAN', 'C1234567', ...PASSPORT_MRZ];
+  for (const raw of [
+    { textLines: poor, flatTextLines: good },
+    { textLines: good, flatTextLines: poor },
+    { textLines: good, flatTextLines: [] },
+  ]) {
+    assert.equal((await scanOnce(raw)).status, 'accepted');
+  }
+  // An old CMND keeps its own message when the second reading finds nothing.
+  const cmnd = await scanOnce({
+    textLines: ['CHỨNG MINH NHÂN DÂN'],
+    flatTextLines: ['abc'],
+  });
+  assert.deepEqual(cmnd.reasons, ['CMND_NO_LONGER_VALID']);
+});
+
+test('openDocumentScanner passes the page limit and never throws', async () => {
+  const pages = [];
+  globalThis.__mockScanner = (n) => {
+    pages.push(n);
+    return JSON.stringify({ status: 'ok', uris: ['file:///a.jpg'] });
+  };
+  assert.deepEqual(await openDocumentScanner(), {
+    status: 'ok',
+    uris: ['file:///a.jpg'],
+  });
+  await openDocumentScanner({ pageLimit: 5 });
+  assert.deepEqual(pages, [2, 5]);
+
+  globalThis.__mockScanner = () => {
+    throw new Error('no activity');
+  };
+  assert.deepEqual(await openDocumentScanner(), {
+    status: 'unavailable',
+    uris: [],
+  });
 });

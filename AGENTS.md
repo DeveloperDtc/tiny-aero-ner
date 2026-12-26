@@ -34,7 +34,9 @@ Guidance for any agent working in `PassengerNER` (`@datacomvn/tiny-aero-ner` mon
 - Do **NOT** split OCR back into a separate package or create a `/excel` subpath.
 - Do **NOT** use `xlsx@0.18.5` to read untrusted uploaded files.
 - Do **NOT** feed raw OCR ID-document text into `model.pnr2`.
-- Do **NOT** add custom ONNX/TFLite/Hugging Face OCR models.
+- Do **NOT** add custom ONNX/TFLite/Hugging Face OCR models. **Only exception (user-approved, ADR-011):** `assets/mrz_ocr.bin`, the FastMRZ line model that re-reads MRZ rows in our own C++ (`cpp/MrzReader.cpp`). No ONNX Runtime, no other model, and keep `THIRD_PARTY_NOTICES.md` shipped with it.
+- The MRZ model only supplies text. Do **NOT** let it bypass check digits, the printed name/number cross-check, or the accepted/review rules in `src/id-doc/`.
+- Do **NOT** set `libraryName` in `packages/react-native/android/build.gradle` (the host app would include a codegen header that is never generated).
 - Do **NOT** log QR payloads, MRZ lines, or PII in native or JS code.
 
 ## Verification Commands Before Committing

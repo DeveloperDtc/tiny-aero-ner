@@ -4,12 +4,19 @@ All notable changes to `@datacomvn/tiny-aero-ner` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Straightening tilted and small ID photos:** when the first pass finds no QR, the document is straightened, enlarged and read again. iOS corrects perspective (Vision + Core Image); Android rotates, crops and enlarges along the text lines.
+- **MRZ line model:** MRZ rows are read a second time by the FastMRZ model (Apache-2.0, INT8, `606,420` bytes, `THIRD_PARTY_NOTICES.md`) in the library's own C++, without ONNX Runtime. Check digits, printed name/number checks and `accepted`/`review` rules do not change. On simulated images of fake documents (macOS Vision), correct MRZ reads went from `119` to `144` of 144 normal photos and from `50` to `100` of 120 hard ones, with 0 wrong `accepted`. Not measured on phones or real cards yet.
+- **`openDocumentScanner({ pageLimit })`:** opens Google's document scan screen on Android and returns photo URIs for `scanDocuments()`. Returns `unavailable` on iOS and without Google Play Services.
+
 ### Changed
 - **Text NER speed:** the pointwise layers of the SepCNN blocks (about 90% of inference time) now use weights packed at load time, 128-bit vectors (NEON/SSE via Clang vector extensions, no intrinsics) and a vectorized GELU. Outputs are unchanged on the 1,040 benchmark messages for both the v1 and v2 models (largest confidence difference `1.5e-4`), and memory after `loadModel()` is unchanged. Measured `~2.6x` faster on an x86-64 server at `-O2`; not measured on a phone yet.
 - **Text NER speed, second step:** on arm64 the kernel now takes four tokens per pass, and the character encoder uses the same packed kernels. Together with the step above, `-O3` on an Apple M2 goes from `2.67` to `0.80 ms` (`test_neon` p50) and from `6.27` to `1.88 ms` (`multi_msg_paste` p50), about `3.2x`. Outputs are again unchanged for both models (largest confidence difference `1.9e-4`).
 - **Gender from the CCCD number:** when the text gives no gender and the CCCD is accepted, `gender` is now `accepted` with `source: 'cccd'` instead of always `review`. If the CCCD itself needs a check, the gender stays in review with `CCCD_INFERRED_GENDER`. The Excel reader fills a blank or absent gender from a 12-digit CCCD that passes its checks, and the ID-document parser fills a missing gender but keeps it in review.
 
 ### Fixed
+- **Android app build:** `android/build.gradle` no longer sets the codegen `libraryName`. The React Native CLI used it to make the host app include `DatacomvnTinyAeroNerSpecs.h`, which this Nitro-only library never generates. If a build still reports the missing header, delete the app's `android/build/generated/autolinking` folder once.
+- **iOS OCR:** when Vision cannot run its QR request (the iOS simulator, for example), the scan now keeps the text instead of returning `OCR_READ_FAILED`.
 - **Text NER passenger type:** a general child title (`bé`, `em bé`, `Mstr`, `Miss`, `CHD`) next to a DOB under 2 years no longer raises `PAX_TYPE_AGE_MISMATCH`; the DOB decides and `type` is accepted as `INF`. `INF` with an older DOB and adult/child contradictions still go to review. The Excel reader is unchanged: its explicit type column must still match the DOB.
 - **Text NER column paste:** when names are listed on some lines and dates or documents on others, the paired fields now go to review with `COLUMN_PASTE_REVIEW` instead of being accepted on row order alone. Values are unchanged.
 - **Text NER 9-digit CMND:** always goes to review with the new reason `CMND_NO_LONGER_VALID` (expired 2025-01-01), as in the OCR parser. This also stops 9-digit foreign passport numbers from being accepted as `CCCD`.
